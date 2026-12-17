@@ -27,6 +27,7 @@ from .config import Config
 PRICE_MAX_AGE_MIN = 45          # the scheduled price check runs every 30 minutes: only step in when that is not happening
 SIMS_RETRY_MIN = 45             # games with no simulation: ask the price check for them at most this often
 STEPS = [("data", "Getting the latest data"), ("grade", "Grading finished games"),
+         ("learn", "Learning from the finished games"),
          ("lockin", "Locking in predictions for the coming games"), ("prices", "Checking Kalshi's prices"),
          ("checkup", "Running the weekly check-up")]
 
@@ -272,6 +273,13 @@ def due(cfg: Config, now: dt.datetime | None = None) -> list[dict]:
     if wk or _signals_due(cfg, sched):
         out.append({"key": "grade", "why": ("week " + ", ".join(map(str, wk)) + " has finished games to grade") if wk
                     else "Kalshi signals of finished games to grade"})
+    try:
+        from . import learn as L
+        todo = L.missing_games(cfg, season, sched=sched) if L.enabled(cfg) else []
+    except Exception:
+        todo = []
+    if todo:
+        out.append({"key": "learn", "why": f"{len(todo)} finished game(s) GridSim has not learned from yet"})
     for key, fn in (("lockin", _lockin_due), ("prices", _prices_due)):
         try:
             why = fn(cfg, now)
@@ -334,6 +342,14 @@ def _do(cfg: Config, key: str) -> str:
         if not weeks and not todo:
             return "nothing to grade"
         return f"{n} game(s) graded" + (f", {m} Kalshi signal(s)" if m else "")
+    if key == "learn":
+        from . import learn as L
+        if not L.enabled(cfg) or not L.missing_games(cfg, season):
+            return "nothing new"
+        n = L.update(cfg, season)
+        if not n:
+            return "nothing new"
+        return f"{n} finished game(s) replayed, the predictions now use them"
     if key == "lockin":
         from .live import pred_dir, predict_week
         why = _lockin_due(cfg, now)
@@ -418,7 +434,7 @@ def run(cfg: Config, verbose: bool = True) -> dict:
                 print(f"autopilot: {step['what']} ...", flush=True)
             try:
                 note = _do(cfg, step["key"])
-                quiet = note in ("up to date", "nothing to grade", "already locked in", "checked recently", "already done",
+                quiet = note in ("up to date", "nothing to grade", "nothing new", "already locked in", "checked recently", "already done",
                                  "a lock-in is already under way")
                 step["state"], step["detail"] = ("skipped" if quiet else "done"), note
             except StepFailed as e:                          # (its text is already plain English)

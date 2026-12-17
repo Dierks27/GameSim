@@ -40,8 +40,12 @@ Invoke-Test -Id '18' -Name 'The installed program does its own upkeep for real (
         Note "$($step.what): $($step.state) - $($step.detail)"
     }
     Expect ("$($status.state)" -eq 'done') "the run to be recorded as finished (state 'done')" "'$($status.state)'"
-    foreach ($key in @('data', 'grade', 'lockin', 'prices', 'checkup')) {
+    foreach ($key in @('data', 'grade', 'learn', 'lockin', 'prices', 'checkup')) {
         Expect ($steps.ContainsKey($key)) "a '$key' step in status.json" 'it is missing'
+    }
+    # learning from the finished games: a new install replays the season so far (minutes, several processes)
+    if ($steps.ContainsKey('learn')) {
+        Expect (@('done', 'skipped') -contains "$($steps['learn'].state)") 'the learning step to succeed (the finished games replayed)' "'$($steps['learn'].state)': $($steps['learn'].detail)"
     }
     if ($steps.ContainsKey('data')) {
         Expect (@('done', 'skipped') -contains "$($steps['data'].state)") 'the data step to succeed (football data downloaded)' "'$($steps['data'].state)': $($steps['data'].detail)"

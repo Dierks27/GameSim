@@ -35,6 +35,8 @@ def week(monkeypatch, games, wk=10):
     sched = pl.DataFrame(games, schema_overrides={"home_score": pl.Int64, "away_score": pl.Int64})
     monkeypatch.setattr(ap, "_season_sched", lambda cfg_: (2026, sched))
     monkeypatch.setattr(ap, "_data_due", lambda cfg_, season, sched_=None: None)
+    import gridsim.learn as learn
+    monkeypatch.setattr(learn, "_games_in_plays", lambda cfg_, season: set())      # (no plays: nothing to learn from)
     return sched
 
 
@@ -219,13 +221,14 @@ def test_a_run_does_every_step_in_order_survives_a_failure_and_reports_it(cfg, m
             raise OSError("no network")
         if key == "prices":
             raise ap.StepFailed("Kalshi's prices could not be fetched")
-        return {"data": "downloaded", "grade": "nothing to grade", "checkup": "already done"}[key]
+        return {"data": "downloaded", "grade": "nothing to grade", "learn": "nothing new", "checkup": "already done"}[key]
     monkeypatch.setattr(ap, "_do", do)
     assert ap.status(cfg)["state"] == "never"
     st = ap.run(cfg, verbose=False)
-    assert calls == ["data", "grade", "lockin", "prices", "checkup"]       # the failure did not stop the rest
+    assert calls == ["data", "grade", "learn", "lockin", "prices", "checkup"]       # the failure did not stop the rest
     states = {s["key"]: s["state"] for s in st["steps"]}
-    assert states == {"data": "done", "grade": "skipped", "lockin": "failed", "prices": "failed", "checkup": "skipped"}
+    assert states == {"data": "done", "grade": "skipped", "learn": "skipped", "lockin": "failed", "prices": "failed",
+                      "checkup": "skipped"}
     assert "no network" in next(s for s in st["steps"] if s["key"] == "lockin")["detail"]
     # a step that ran but did not get its job done says so in plain words (no "StepFailed:" in front)
     assert next(s for s in st["steps"] if s["key"] == "prices")["detail"] == "Kalshi's prices could not be fetched"

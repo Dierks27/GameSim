@@ -653,7 +653,7 @@ instead of a browser tab.
   games with a locked-in prediction and no grade, or Kalshi signals of finished games not graded since; a lock-in
   when a coming game of the week has none, and once more after the week's Friday 19:00 ET (the NFL week runs Tuesday
   to Monday); a price check when the last snapshot is older than 45 minutes (the scheduled check runs every 30) and
-  games are still to come; the check-up when the last week with results is complete and has no report. `run()` does
+  games are still to come; finished games that are not in the replay table yet (step "learn", before the lock-in; see *Learning from the grades*); the check-up when the last week with results is complete and has no report. `run()` does
   the steps in that order, each re-checked when its turn comes, a failing step does not stop the others; one run at
   a time (pid file; a run older than 3 h or whose process is gone does not count). The app calls `start_if_due()`
   on every load (it looks at most every 10 minutes per app process) and starts `gridsim autopilot` detached, at low
@@ -727,3 +727,73 @@ The decisions, and where the build differs from the written plan:
 - **State folder** (`%LOCALAPPDATA%\GridSim`, `GRIDSIM_STATE` in tests): `desktop.json`, `desktop.log`,
   `server.log`, `schedule.log`, `program.log`, `tasks\`, `update\`, `webview\`, `browser-profile\`. The
   uninstaller leaves it, and the data folder, in place.
+
+## Learning from the grades (2026-12-17)
+
+**Question from the user:** "Are we doing anything with the grades we are giving ourselves? It seems like we aren't
+adjusting at all and we are getting worse as the days go along." The answer was no: the Scorecard and the check-up
+were reports, the Kalshi record only gated signals, and the tuner fits past seasons and had found nothing. Replays
+(1,000 sims, every week, 2022–2026, 1,295 games) showed no slide within a season (raw Brier by phase 0.236 in weeks
+1–6, 0.216, 0.214, 0.211, 0.204 in weeks 16–18; the gap to the closing line does not widen either), but two things
+the model leaves on the table:
+
+1. **Its miss on a team persists.** Regressing a game's miss (result − predicted margin) on the difference of the two
+   teams' shrunk average misses in earlier weeks of the same season gives 0.44 ± 0.11 (weeks 4+, k = 4). The closing
+   line already contains about half of it (market − sim on the same feature: 0.21 ± 0.02). Early in the season the
+   feature is noise (weeks 1–5 it hurts); once both teams have six graded games it helps.
+2. **Totals are squeezed toward the mean**: closing total on predicted total 1.19 ± 0.03 (1.18 / 1.18 / 1.28 in
+   2024–26), result on predicted total 1.25 ± 0.17; sd of predicted totals 2.8 vs 4.3 for the market. Margins are
+   not squeezed against the line (closing spread on predicted margin 1.03 ± 0.02).
+
+**What was built** (`gridsim/learn.py`, config section `learn`):
+
+- A replay table per season (`out/learn/replay_<season>_<raw hash>_<sims>.csv`, rebuilt whenever needed): every
+  finished regular-season game simulated walk-forward with the uncorrected model (`learn.raw_config`, 400 sims), with
+  its result. `raw hash` is the config hash without the `learn` section and without the sections a replay never
+  reads (scanner, notify, markets, tune, backtest, players, availability), so changing how the grades are used, or
+  an alert setting, keeps the replay and changing the model does not.
+- For a game in week w: `d_margin = strength × (F_home − F_away)`, `F = Σ misses in weeks < w / (n + k)`, zero until
+  `n ≥ min_games`; `d_total = (total_stretch − 1) × (raw predicted total − mean raw predicted total of the season so
+  far)` once 30 games are in. Defaults 0.5, k 4, 6 games, stretch 1.2, both capped at 6 points.
+- Applied **after** the simulation by exponential tilting of the simulated games on the two scores (weights
+  exp(a·margin + b·total), solved so the mean margin and total move by exactly the two shifts) and systematic
+  resampling along the games ordered by margin. Every kept game is a simulated game, so key numbers, box scores,
+  player lines and same-game combinations stay consistent; about 90% of the games are kept at typical shifts. The
+  alternative (feeding the shift in as an EPA edge) needs a points-to-EPA conversion and cannot hit a total target.
+- Hooks: `api.run_game` (not for a game under way; the cache key carries a fingerprint of the replay table),
+  `backtest.run_backtest` (replays the earlier weeks first when needed, so check-ups and backtests show the model as
+  it is used), `season.py`, `live.predict_week` (a lock-in first learns from every finished week), the autopilot
+  (step "Learning from the finished games" between grading and lock-in). The tuner runs on the uncorrected model.
+- `MODEL_REV` stays 2: the simulation itself is unchanged. The config hash changes (new section), so the Scorecard
+  lists predictions made with learning on their own line.
+
+**Measured with the real machinery** (same seeds with and without, so the comparison is paired game by game; each
+game corrected only from earlier weeks; 1,000 sims):
+
+| | games | log loss | Brier | CRPS margin | CRPS total |
+|---|---|---|---|---|---|
+| all | 1,295 | 0.6319 → 0.6240 (−0.0078 ± 0.0025) | 0.2202 → 0.2169 (−0.0033 ± 0.0011) | −0.056 ± 0.027 | −0.011 ± 0.009 |
+| margin moved | 828 | −0.0123 ± 0.0040 | 0.2115 → 0.2064 (market 0.1999) | −0.088 ± 0.042 | |
+| weeks 7–10 | 286 | −0.002 ± 0.008 | −0.002 ± 0.003 | | |
+| weeks 11–14 | 289 | −0.023 ± 0.006 | −0.010 ± 0.003 | −0.127 ± 0.072 | |
+| weeks 15–18 | 255 | −0.011 ± 0.007 | −0.004 ± 0.003 | −0.136 ± 0.073 | |
+
+The total part alone, with the rule as shipped (no level term): mean absolute error −0.02 ± 0.016 on the 1,135
+games it touches (2022–26: −0.07, −0.01, 0.00, −0.02, −0.01), not distinguishable from zero. (A first fit that showed
+−0.07 ± 0.03 also re-set the level of the totals from other seasons; that part is not built.) It is kept because the
+squeeze itself is measured beyond doubt against the closing total and every season points the same way, and it is
+described in the app as a fixed correction, not as something learned from the season's results.
+
+By season (log loss): 2022 −0.009, 2023 +0.001, 2024 −0.017, 2025 −0.005, 2026 (weeks 1–14) −0.010. Market Brier
+on all games 0.2097, so about a third of the gap closes (a bit under half on the games that are moved). Mean absolute
+margin error 9.81 → 9.76 (market 9.48), total 10.53 → 10.51: next to nothing. The shift is the right size: result −
+raw prediction on the shift has slope 0.92 ± 0.19, and in the largest bucket (3.5–6 points, n = 103, mean 4.4) the
+result moved 4.4 ± 1.2 that way. 80% coverage unchanged (margin 0.82 → 0.83, total 0.80).
+
+**What it does not do.** The sim's disagreement with the closing spread still carries no weight after the correction
+(blend weight −0.15 ± 0.12 before, +0.01 ± 0.12 after): `market_blend.weight` stays 0, leans stay leans. `min_games`
+6 was picked on four of these five seasons (2022 was added afterwards and agrees), so the table is not a clean
+out-of-sample test of that one choice; the strength (0.5 against a leave-one-season-out fit of 0.46–0.49) and k were
+not searched. A team that changes quarterback keeps its correction, although part of the miss belonged to the old
+one. The Scorecard's first weeks with the new config hash will be few games: judge it over the rest of the season.
+

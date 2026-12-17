@@ -180,10 +180,13 @@ def sim_week(job: dict) -> list[dict]:
         if bool(cfg.weather.get("enabled", True)):
             from .weather import adjustments, from_recorded
             wx_adj = adjustments(model.weather_eff, from_recorded(gm), float(cfg.weather.get("strength", 1.0)))
+        from .learn import make_post
         from .travel import edge as travel_edge
-        r = simulate(model, h, a, job["sims"], game_seed(job["seed"], gm["game_id"]),
+        gseed = game_seed(job["seed"], gm["game_id"])
+        post, learned = make_post((job.get("learn") or {}).get(gm["game_id"]), gseed)
+        r = simulate(model, h, a, job["sims"], gseed,
                      neutral=gm.get("location") == "Neutral", playoff=gm.get("game_type") != "REG", starters=starters,
-                     weather=wx_adj, edge=travel_edge(gm, cfg)["epa"])
+                     weather=wx_adj, edge=travel_edge(gm, cfg)["epa"], post=post)
         hp, ap = r.col("pts", 0), r.col("pts", 1)
         mar, tot = hp - ap, hp + ap
         y_m, y_t = gm["home_score"] - gm["away_score"], gm["home_score"] + gm["away_score"]
@@ -214,6 +217,10 @@ def sim_week(job: dict) -> list[dict]:
             "location": gm.get("location"), "home_qb": gm.get("home_qb"), "away_qb": gm.get("away_qb"),
             "home_qb_change": gm.get("home_qb_change"), "away_qb_change": gm.get("away_qb_change"),
             "sim_home": sim_counts(r.stats, 0), "sim_away": sim_counts(r.stats, 1),
+            # what the grades changed (0 when nothing was applied)
+            "learn_d_margin": float(learned.get("d_margin", 0.0)), "learn_d_total": float(learned.get("d_total", 0.0)),
+            "raw_pred_margin": float(learned.get("raw_margin", mar.mean())),
+            "raw_pred_total": float(learned.get("raw_total", tot.mean())),
         }
         out.append(row)
     return out
@@ -305,7 +312,20 @@ def run_backtest(cfg: Config, season: int, weeks: list[int], sims: int = 1000, s
     by_week: dict[int, list] = {}
     for gm in games:
         by_week.setdefault(gm["week"], []).append(gm)
-    jobs = [{"cfg_raw": cfg.raw, "season": season, "week": w, "games": gs, "sims": sims, "seed": seed}
+    # Learning from the grades: each game is corrected with the model's misses in the weeks BEFORE it (a replay
+    # without any correction, kept in out/learn and extended here when a week is missing).
+    learn_by_week: dict[int, dict] = {}
+    from . import learn as L
+    if L.enabled(cfg) and by_week:
+        L.update(cfg, season, upto_week=max(by_week) - 1, verbose=False, pool=pool)
+        table = L.load_table(cfg, season)
+        for w, gs in by_week.items():
+            for gm in gs:
+                c = L.correction(cfg, season, w, gm["home_team"], gm["away_team"], rows=table)
+                if c:
+                    learn_by_week.setdefault(w, {})[gm["game_id"]] = c
+    jobs = [{"cfg_raw": cfg.raw, "season": season, "week": w, "games": gs, "sims": sims, "seed": seed,
+             "learn": learn_by_week.get(w)}
             for w, gs in sorted(by_week.items())]
     if not workers:
         from .resources import season_worker_gb, worker_count

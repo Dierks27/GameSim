@@ -49,6 +49,15 @@ def predict_week(cfg: Config, season: int | None = None, week: int | None = None
     season, week, games = week_slate(cfg, season, week)
     d = pred_dir(cfg, season, week)
     d.mkdir(parents=True, exist_ok=True)
+    try:                                         # a lock-in uses everything the finished games have shown
+        from . import learn as L
+        if L.enabled(cfg):
+            n_new = L.update(cfg, season, upto_week=week - 1)
+            if n_new and verbose:
+                print(f"  learned from {n_new} finished game(s)")
+    except Exception as e:                       # the predictions are still made, with what was learned before
+        if verbose:
+            print(f"  learning from the finished games failed: {type(e).__name__}: {e}")
     written = []
     now = dt.datetime.now(dt.timezone.utc)
     todo = [g for g in games if g.get("home_score") is None]

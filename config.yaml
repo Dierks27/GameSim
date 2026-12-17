@@ -203,6 +203,20 @@ resources:
   max_ram_fraction: 0.8        # start only as many workers as keep the whole PC at or below this share of memory
   free_cores: 2                # processor cores always left free for you
 
+learn:
+  # Learning from the grades (see DECISIONS.md): GridSim replays every finished game of the season with only what it
+  # knew before that week, compares with the result, and corrects its coming predictions with its own misses.
+  # A team it has kept under- or over-rating gets part of that miss added. Runs by itself after each week.
+  enabled: true
+  min_games: 6                 # a team's misses count once it has this many graded games this season
+  k: 4.0                       # caution: a team's misses are averaged as sum / (games + k), so a few games count for less than the plain average shown on the Scorecard
+  strength: 0.5                # share of the difference between the two teams' cautious averages that is added to the predicted margin
+  max_shift: 6.0               # never move a margin or a total by more than this many points
+  total_stretch: 1.2           # predicted totals are squeezed toward the average; move them away from it by this factor
+  total_center_min_games: 30   # the totals are only moved once this many games of the season have been replayed
+  replay_sims: 400             # simulations per finished game in the replay
+  replay_seed: 2024
+
 market_blend:
   # How much of GridSim's disagreement with the market's price counts when a Kalshi contract is rated.
   # adjusted chance = market's chance + weight x (GridSim's chance - market's chance)

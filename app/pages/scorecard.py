@@ -166,6 +166,44 @@ if bt_rows:
 else:
     st.caption("No saved backtests yet (the Weekly routine check-up and tuning create them).")
 
+# ---- learning from the grades ---------------------------------------------------------------------------
+st.markdown("#### What GridSim has learned from its grades")
+try:
+    from gridsim import learn
+    from gridsim.api import week_slate
+    lr = learn.report(cfg, s["season"], int(week_slate(cfg, s["season"], s["week"])[1]))
+except Exception as e:
+    lr = None
+    st.caption(f"Could not read what was learned — {type(e).__name__}: {e}")
+if lr is not None:
+    ls = lr["settings"]
+    if not lr["enabled"]:
+        st.caption("Switched off (*Settings → Config → learn → enabled*).")
+    elif not lr["games"]:
+        st.caption("Nothing yet. After each week GridSim replays the finished games with only what it knew before "
+                   "them and compares with the results; it starts by itself the next time GridSim does its upkeep.")
+    else:
+        st.caption(f"After each week GridSim replays the finished games ({lr['games']} so far this season) with only "
+                   "what it knew before them, and compares with the result. A team it has kept under- or "
+                   f"over-rating gets part of that miss added to its coming games, once it has {int(ls['min_games'])} "
+                   "graded games. On replayed seasons (2022–2026) this made the win chances better in the second half "
+                   "of the season; it does not make GridSim better than the betting market.")
+        used = [t for t in lr["teams"] if abs(t["points"]) >= 0.05]
+        rows_l = [{"team": t["team"], "games": t["games"], "avg miss": t["avg_miss"], "now added": t["points"]}
+                  for t in (used or lr["teams"])]
+        common.table(rows_l, fmt={"avg miss": "%+.1f", "now added": "%+.1f"}, sign=("avg miss", "now added"),
+                     help={"avg miss": "Result minus GridSim's predicted margin, averaged over the team's games, "
+                                       "from the team's side. Plus = the team did better than GridSim said.",
+                           "now added": "Points added to this team's side of the predicted margin in its coming "
+                                        "game (the opponent's number is taken off). 0 until it has enough games."},
+                     height=420)
+        if lr["center"] is not None and abs(float(ls["total_stretch"]) - 1) > 1e-9:
+            st.caption(f"Totals: GridSim's predicted totals sit too close to the average, so each one is moved "
+                       f"away from this season's average predicted total ({lr['center']:.1f}) by "
+                       f"{(float(ls['total_stretch']) - 1) * 100:.0f}%: a predicted 52 becomes a little higher, a "
+                       "predicted 40 a little lower. This part is a fixed correction; it does not use this season's "
+                       "results, and on replayed seasons it changed the accuracy of totals by next to nothing.")
+
 # ---- tuning --------------------------------------------------------------------------------------------
 st.markdown("#### Tuning")
 tdir = cfg.resolve_path("tuning")

@@ -62,7 +62,9 @@ def score_config(cfg: Config, seasons: list[int], weeks: list[int], sims: int, s
     """Pooled backtest metrics over several seasons (every k-th game kept, deterministic)."""
     import polars as pl
 
+    from .learn import raw_config
     from .metrics import summarize_games
+    cfg = raw_config(cfg)        # the tuner works on the model itself; what is learned from the grades comes on top
     frames, comps = [], []
     for s in seasons:
         keep = (lambda g: (hash_game(g["game_id"]) % every) == 0) if every > 1 else None

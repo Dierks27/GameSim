@@ -100,9 +100,15 @@ def season_sim(cfg, season: int, n_seasons: int = 2000, sims_per_game: int = 200
     model = get_model(cfg, season, None)
     fixed = [(r["home_team"], r["away_team"], float(r["home_score"] - r["away_score"])) for r in played.iter_rows(named=True)]
     rem, samples = [], []
+    from . import learn as L
+    table = L.load_table(cfg, season) if L.enabled(cfg) else []
     for i, r in enumerate(todo.iter_rows(named=True)):
-        res = simulate(model, r["home_team"], r["away_team"], sims_per_game, game_seed(seed, r["game_id"]),
-                       neutral=r.get("location") == "Neutral")
+        gseed = game_seed(seed, r["game_id"])
+        # what the finished games have shown about each team counts for the rest of its season
+        post, _ = L.make_post(L.correction(cfg, season, r["week"], r["home_team"], r["away_team"], rows=table)
+                              if table else None, gseed)
+        res = simulate(model, r["home_team"], r["away_team"], sims_per_game, gseed,
+                       neutral=r.get("location") == "Neutral", post=post)
         rem.append((r["home_team"], r["away_team"]))
         samples.append(res.col("pts", 0) - res.col("pts", 1))
         if verbose and (i + 1) % 20 == 0:

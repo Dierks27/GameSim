@@ -163,8 +163,9 @@ always safe.
 - **Stopping GridSim:** close the black window. Closing the GridSim window alone does not stop it — and
   double-clicking the icon again while it's still running just opens its window again.
 - **Nothing to remember:** every time you start GridSim it does what is due **by itself**, in the background —
-  fresh data, grading finished games, locking in predictions for the coming games (early in the week, and once more
-  after Friday evening's final injury reports), a Kalshi price check and the weekly check-up. A line at the top says
+  fresh data, grading finished games, **learning from them** (see *GridSim learns from its grades* below), locking
+  in predictions for the coming games (early in the week, and once more after Friday evening's final injury
+  reports), a Kalshi price check and the weekly check-up. A line at the top says
   what it is doing; you can use the app meanwhile, and Home says what was done. After a few days away, just start it.
   And if you **leave GridSim running**, it keeps checking by itself every five minutes and does whatever has become
   due — no restart, no click; the page you have open refreshes its numbers when a job finishes. (With GridSim closed,
@@ -290,7 +291,9 @@ GridSim's honest record: the predictions you locked in before kickoff, graded af
 betting market. **This is the number to trust**, more than any backtest. You can lock in as often as you like: the
 record uses your **last** lock-in before each kickoff. **By lock-in day** grades every lock-in by the day you made
 it and compares it with your final one on the same games — so you can see whether Tuesday's numbers hold up as well
-as Friday's. (It also lists the developer's test runs on past seasons, for comparison.)
+as Friday's. (It also lists the developer's test runs on past seasons, for comparison.) **What GridSim has learned
+from its grades** lists, team by team, how far GridSim has been off this season and how many points it now adds or
+takes off because of it.
 
 ### Diagnose
 A plain-English check-up of where GridSim is most likely wrong (for example "totals too high"), with details.
@@ -378,7 +381,7 @@ watchlist in GridSim but no phone alerts.
   **Extract All…** → type exactly the same place as the first time (**`C:\GridSim`** — not the GameSim-… folder
   inside it) → **Extract** → choose **Replace the files in the destination**. Then double-click **Setup GridSim** once.
 
-**Which version do I have?** Look at the bottom of the left-hand menu in GridSim: *GridSim version 2026.11.12 · …*
+**Which version do I have?** Look at the bottom of the left-hand menu in GridSim: *GridSim version 2026.12.17 · …*
 The version is the date the update was released, so after an update it shows a newer date. The same line is the
 first thing in the black Start GridSim window.
 
@@ -471,6 +474,34 @@ This is not fixed. GridSim keeps grading its own Kalshi record (Signals → *Led
 beating the closing price, the weight (`market_blend.weight` under *Settings → Config*) should go up, and edges will
 appear. **Tuning cannot fix this**: tuning adjusts GridSim's own settings to fit past results as well as possible; it
 never sees the market's price, and the market simply knows more (injuries, news, money).
+
+## GridSim learns from its grades
+
+Grading used to be a report card only. Now GridSim uses it. After every week it **replays the finished games** with
+only what it knew before each one, and compares with the result. If it has kept getting a team wrong in the same
+direction — say a team has beaten GridSim's number by 6 points a game over nine games — it adds part of that miss
+(about a third of it, here 2 points) to that team's side in its coming games. A team needs **six graded games** before
+anything is added, so nothing changes in the first weeks of a season. Totals get a small fixed correction too:
+GridSim's totals sit too close to the average, so each is moved a little away from it (this one does not come from
+the season's results, and by itself it changes the accuracy of totals by next to nothing).
+
+It happens by itself (the step is called *Learning from the finished games*; the first time it replays the whole
+season so far, which takes a few minutes). The Game page says in one line what was changed for that game, and
+*Scorecard → What GridSim has learned from its grades* shows every team.
+
+**What it buys, measured.** Five seasons (2022–2026, 1,295 games) were replayed with and without it, each game
+corrected only with what came before it:
+
+- Win chances got better in four of the five seasons and stayed the same in the fifth. The gain comes in the
+  second half of the season (from about week 10), once there are enough graded games to learn from.
+- Overall it closes about a third of the gap between GridSim and the closing betting line on win chances; in the
+  games it actually changes, a bit under half.
+- The average miss on margins and totals barely moves (about 0.05 points).
+- **It does not make GridSim better than the market**, and GridSim's disagreements with the market still did not
+  predict results after the correction. Everything in *How the numbers are adjusted* above still holds.
+
+A lock-in made before this update is graded as it was made; the Scorecard lists the new version on its own line, so
+you can see how it does from here on. To switch it off: *Settings → Config → learn → enabled*.
 
 ## How much should you trust it?
 

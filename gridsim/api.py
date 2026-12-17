@@ -143,7 +143,10 @@ def cache_path(req: RunRequest, cfg: Config) -> Path:
         req = replace(req, sims=None)
     if req.seed is not None and int(req.seed) == int(cfg.sim["seed"]):
         req = replace(req, seed=None)
-    return cfg.resolve_path("out/cache") / f"{req.key(cfg.hash + digest + data_v)}.json"
+    # what GridSim has learned from its grades is part of the prediction: a new graded week means fresh sims
+    from .learn import stamp as learn_stamp
+    lv = learn_stamp(cfg, season)
+    return cfg.resolve_path("out/cache") / f"{req.key(cfg.hash + digest + data_v + ('' if lv == 'off' else lv))}.json"
 
 
 def cached_summary(req: RunRequest, cfg: Config) -> dict | None:
@@ -246,13 +249,23 @@ def run_game(req: RunRequest, cfg: Config | None = None, progress=None, verbose:
     te = travel_edge(game, cfg)
     if te["detail"]:
         banners.append(f"rest/travel: {', '.join(te['detail'])} -> home edge {te['home_pts']:+.2f} pts")
+    # Learning from the grades: the model's own misses on each team in the finished games of this season (not for
+    # a game already under way: the correction is about the whole game)
+    from . import learn as L
+    post, learned = None, {}
+    if start_state is None:
+        post, learned = L.make_post(L.correction(cfg, season, (game or {}).get("week") or req.week, home, away), seed)
     res = simulate(model, home, away, n, seed, neutral=neutral, playoff=req.playoff, players=players,
                    availability=avail, progress=progress, start_state=start_state, weather=wx_adj, edge=te["epa"],
-                   onoff=onoff)
+                   onoff=onoff, post=post)
+    if L.describe(learned):
+        banners.append(L.describe(learned))
     extra = {"banners": banners, "game": {k: game.get(k) for k in ("game_id", "gameday", "gametime", "week", "roof",
                                                                   "stadium", "location")} if game else None}
     if market:
         extra["market"] = market
+    if learned.get("applied"):
+        extra["learned"] = learned
     if wx:
         extra["weather"] = {**wx, "adjustment": wx_adj}
     if avail_info:

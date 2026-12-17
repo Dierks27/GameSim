@@ -994,7 +994,9 @@ class SimResults:
 def simulate(model: SimModel, home: str, away: str, n_sims: int, seed: int, neutral: bool = False,
              playoff: bool = False, players=None, availability=None, starters: tuple | None = None,
              progress=None, start_state: dict | None = None, weather: dict | None = None,
-             edge: tuple | None = None, onoff: dict | None = None) -> SimResults:
+             edge: tuple | None = None, onoff: dict | None = None, post=None) -> SimResults:
+    """post: optional post(stats) -> indices of the simulated games to keep (with repeats), or None. Used by
+    gridsim.learn to re-weight the games after the fact; the player lines follow the same games."""
     t0 = time.time()
     g = GameSim(model, home, away, neutral=neutral, playoff=playoff, seed=seed, players=players,
                 availability=availability, starters=starters, start_state=start_state, weather=weather, edge=edge,
@@ -1012,6 +1014,12 @@ def simulate(model: SimModel, home: str, away: str, n_sims: int, seed: int, neut
             players.end_game(i)
         if progress is not None and (i + 1) % 100 == 0:
             progress((i + 1) / n_sims)
+    if post is not None:
+        idx = post(out)
+        if idx is not None:
+            out = out[idx]
+            if players is not None:
+                players.games = [players.games[int(i)] for i in idx]
     names = model.qb_names
     qb_used = [{names.get(q, q): c / n_sims for q, c in sorted(g.qb_starts[t].items(), key=lambda x: -x[1])} for t in (0, 1)]
     meta = {"runtime_seconds": round(time.time() - t0, 2), "seed": seed, "n_sims": n_sims,

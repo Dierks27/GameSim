@@ -85,6 +85,12 @@ n = summ["n_sims"]
 
 # ---- headline ------------------------------------------------------------------------------------------
 st.html('<div class="gs">' + hr.header_html(summ) + hr.tiles_html(summ) + hr.market_html(summ) + "</div>")
+if (summ.get("learned") or {}).get("applied"):
+    from gridsim import learn as _learn
+    if _learn.describe(summ["learned"]):                    # (the sentence itself is in the notes above)
+        _rm, _rt = float(summ["learned"]["raw_margin"]), float(summ["learned"]["raw_total"])
+        st.caption(f"🎓 Before the correction above the sim had {H if _rm >= 0 else A} by {abs(_rm):.1f}, total "
+                   f"{_rt:.1f} (every team: Scorecard → *What GridSim has learned from its grades*).")
 
 kalshi_tab, *tabs = st.tabs(["Kalshi prices", "Lines & charts", "Alt lines", "Scores", "Team stats", "Lineup",
                              "Players", "Details"])
