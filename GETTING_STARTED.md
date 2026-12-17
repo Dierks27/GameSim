@@ -198,7 +198,9 @@ same choice: **All prices**, **Under 50¢** (long shots: they win less than half
 Every game on this week's slate as a card: kickoff time, the betting market's spread and total, and — once
 simulated — GridSim's win %, fair spread and fair total, and how far GridSim is from the market. The last line of a
 card is **Kalshi**: how many contracts of that game showed an edge or a lean at the last price check, and the top
-one. Sort the cards by kickoff, by the biggest spread gap or by the **strongest Kalshi lean**.
+one with its three chances — Kalshi's own, the sportsbooks' (if you have set up the sportsbook comparison, see
+*Kalshi against the sportsbooks* below) and GridSim's. Sort the cards by kickoff, by the biggest spread gap or by
+the **strongest Kalshi lean**.
 Press **Sim all** to simulate the whole week (a minute or two), or **Sim this game** on one card. **Open game**
 goes to the details. Results are saved and reused; they are recomputed automatically after you refresh the data,
 change a setting, or change that game's lineup.
@@ -212,13 +214,16 @@ One game in depth. Pick the game at the top; if it hasn't been simulated yet, pr
 - **Fair total** is the total points GridSim expects (half the sims go over, half under).
 - **Kalshi prices** tab (the first one): every contract you could buy for this game right now — who wins, every
   spread, every total, both the *Yes* and the *No* side. For each: what it **costs** (price plus Kalshi's fee), what
-  **$1 returns** if it wins, and three chances side by side: the **market**'s own (the middle of Kalshi's buy and sell
-  price), **GridSim**'s (how often it happened in the simulations) and the **adjusted** one — the best estimate from
-  the two. **Edge** is adjusted minus cost; **lean** is GridSim minus cost. See *How the numbers are adjusted* below
-  for why these differ. ⚪ **Lean** marks sides GridSim alone rates well above their cost — a second
-  opinion on where to look, not proof the price is wrong. 🟢 🟡 🟠 mark edges that are left after adjusting (with a
+  **$1 returns** if it wins, and the chances side by side: **Kalshi**'s own (the middle of Kalshi's buy and sell
+  price), the **sportsbooks**' (only with the sportsbook comparison set up: see *Kalshi against the sportsbooks*
+  below) and **GridSim**'s (how often it happened in the simulations). **Edge** is the best outside estimate minus
+  the cost: that estimate is the sportsbooks' chance when it was read together with Kalshi's prices, otherwise
+  Kalshi's own middle price. **Lean** is GridSim minus cost. See *How the numbers are adjusted* below for why these
+  differ. ⚪ **Lean** marks sides GridSim alone rates well above their cost — a second
+  opinion on where to look, not proof the price is wrong. 🟢 🟡 🟠 mark edges (with a
   proven record, without one, or with a catch such as a thin market). Filter by price, by type, or to edges and
-  leans only. GridSim never places orders: the table is facts, the decision is yours.
+  leans only. The last column opens the game's page on Kalshi. GridSim never places orders: the table is facts, the
+  decision is yours.
 - **Lines & charts** tab: type any spread or total and see how often it covers in the sims — instantly.
 - **Lineup** tab: who GridSim assumes is playing (injury report, depth chart). Mark a QB, running back, receiver,
   tight end or kicker **OUT** (or force him **IN**, or pick the starting QB) and press **Re-sim with these changes**.
@@ -256,6 +261,9 @@ The whole week in one list. **Edges and leans this week** shows every contract o
 price check; filter it by price (under 50¢ for the long shots), by game, by type and by rating. Press **Scan now**
 (takes several minutes) to check the prices right now instead of waiting for the next scheduled check.
 GridSim **never places orders and never touches any account** — it only reads public prices.
+**Kalshi against the sportsbooks** (with the free key, see the section of that name below) lists the contracts that
+cost less on Kalshi than the sportsbooks' lines say they are worth, as of the last time both were read together,
+and keeps the record of how such gaps turned out.
 Further down, **By the price paid** shows how the cheap contracts GridSim leaned to did compared with the dearer
 ones: how many won against how many had to.
 A market type (moneyline, spread or total) only becomes an **alert** after it has earned trust: at least 50 graded
@@ -299,11 +307,12 @@ takes off because of it.
 A plain-English check-up of where GridSim is most likely wrong (for example "totals too high"), with details.
 
 ### Settings
-Five tabs: **Config** (change a model setting — each shows its description; press **Save changes**; settings you
+Six tabs: **Config** (change a model setting — each shows its description; press **Save changes**; settings you
 changed are marked *(yours)*, and **Reset to defaults** undoes them all), **Your data** (backups, restore, bringing in
 an old GridSim folder — see *Your data and backups* below), **Data** (**Refresh data now**, and when each file was
-downloaded), **Notifications** (test phone alerts) and **Schedule** (background jobs on/off, and when things last ran). Your changes are kept in
-your data folder, so updating GridSim never wipes them.
+downloaded), **Notifications** (test phone alerts), **Sportsbooks** (the free key for the sportsbook comparison — see
+*Kalshi against the sportsbooks* below) and **Schedule** (background jobs on/off, and when things last ran). Your
+changes are kept in your data folder, so updating GridSim never wipes them.
 
 ---
 
@@ -372,6 +381,100 @@ the phone, and use the PC's Tailscale address with `:8501` on the end.
 
 Remember: alerts only start once a market type has earned trust (see *Signals* above); until then you'll see a
 watchlist in GridSim but no phone alerts.
+
+## Kalshi against the sportsbooks
+
+Optional, and free.
+
+**What it is.** A second, outside price for every Kalshi contract. For every NFL game the big sportsbooks (DraftKings,
+FanDuel, BetMGM and seven more) post a who-wins price, a point spread and a total. GridSim reads those lines, takes
+the sportsbooks' own margin out, takes the middle sportsbook, and works out what chance those lines give each Kalshi
+contract. Next to Kalshi's price you then see the **sportsbooks** number, and where Kalshi costs clearly less than
+that number, GridSim marks a **gap**.
+
+**What it is not.** It is not a tip, and nobody knows yet whether buying such gaps makes money. A gap says that two
+markets disagreed at one moment; the sportsbooks are not always the ones who are right. That is why GridSim writes
+every gap down and grades it after the game (see *What "too few to say" means* below). GridSim never places bets and
+never logs in anywhere: the key below only lets it read sportsbook lines from a data service called The Odds API. It
+is not an account at a sportsbook, and it has nothing to do with your Kalshi account.
+
+**Getting the free key (once, a few minutes)**
+
+1. In your browser open **<https://the-odds-api.com>** and sign up for the **free** plan with your e-mail address.
+   The free plan gives 500 lookup credits a month, which is what GridSim plans for. No payment details are needed.
+2. The key arrives by e-mail: one row of letters and digits. Select it and copy it (**Ctrl+C**).
+3. In GridSim open **Settings → Sportsbooks**, click in the box **Key from The Odds API**, paste (**Ctrl+V**) and
+   press **Save key**. GridSim asks The Odds API once whether it knows the key (that question is free) and then
+   says **Key saved (ends …)** with the key's last three characters.
+4. That is all. GridSim reads the sportsbooks by itself from the next price check on.
+
+To stop, press **Remove key** in the same place; the record made so far is kept. The key is kept as one line in the
+file `.env` in your data folder. That file is part of every backup, so your backups (in OneDrive, if you have it)
+hold the key too. Without a key every page that lists contracts says one line — *Sportsbook comparison is off. Add
+a free key under Settings → Sportsbooks.* — and everything else works exactly as before.
+
+**How often GridSim looks.** One look at the sportsbooks reads the whole week's games and costs 3 of the 500 credits.
+GridSim looks about a day, 6 hours, 2 hours and 45 minutes before each kickoff time (games that start together share
+a look), and once a day in between: about 23 looks, 69 credits, in a normal week, so a month fits. If the credits
+would not last, GridSim cuts back by itself — first to two looks per kickoff time, then to the last one only, then it
+pauses until the 1st, when the credits start again. It never looks because you open a page. **Scan now** on the
+Signals page can add one look, at most one every 15 minutes and only while the month's credits are not running
+short. A look is part of a price check, so the PC has to be on
+with the background jobs running (or GridSim open); a missed last look before a kickoff means there is no closing
+sportsbook number for that game. *Settings → Sportsbooks* and the Signals page show when GridSim last looked, how
+many credits are left and when the next look is planned.
+
+**What the numbers mean**
+
+- **sportsbooks: 46%** — the sportsbooks' lines give this contract a 46% chance. GridSim needs at least 5 sportsbooks
+  with a fresh line (changed or confirmed within 10 minutes of the look) to show a number.
+- **46% · 3 h old** — the sportsbooks' lines were read 3 hours before the Kalshi prices beside them. The number is
+  shown for comparison and is **not** used for the edge: an old line against a fresh Kalshi price is the classic
+  false bargain. (In a table the age stands under the number.)
+- **46% · not used** — there is a number, but GridSim does not count the edge from it. Either the contract is outside
+  what the method was checked on (a spread line more than 10.5 points away from the sportsbooks' own spread, a total
+  more than 9.5 points away from theirs, a game with a spread above 10.5), or Kalshi shows only one side of the
+  price. A note under the table says which.
+- **—** — no number for this contract.
+- **Edge**, when the sportsbooks were read within 15 minutes of Kalshi's prices: the sportsbooks' chance minus what
+  the contract costs on Kalshi (price plus fee). It counts as an edge only from 2 points **plus** an allowance for
+  the method's own error (at least 1 point for who-wins, more for a heavy favourite; 2 for spreads and totals)
+  **plus** an allowance for how far the sportsbooks disagree with each other. For a spread or total that comes to
+  about 4 points.
+- The rating: 🟠 **Catch** when the market is too thin to really buy at that price; 🟡 **Unproven** otherwise — and
+  it stays unproven until GridSim's own record of such gaps covers 50 finished games of that type and shows that
+  Kalshi's price moved toward the sportsbooks' number on average, after the fee, without losing money. Only then 🟢.
+- A gap of 10 points or more gets the note *unusually large — check the news; one of the two prices is probably
+  old*. Kalshi and the sportsbooks are rarely that far apart for long.
+- **Where the spread and total numbers come from.** A sportsbook posts one spread and one total per game; Kalshi
+  lists many lines. GridSim works the others out from a table of how NFL games have ended since 2015 (3,236 games:
+  a 3-point win is far more common than a 4-point win, and so on). Checked against the sportsbooks' own who-wins
+  prices, that method is off by about 1 point on average and by no more than about 2 points nine times in ten.
+
+**On the Signals page**, the section *Kalshi against the sportsbooks* shows:
+
+- one status line: when GridSim last looked, how many sportsbooks answered, credits left, next look;
+- **The last comparison**: every side that cost at least 2 points less than the sportsbooks' number the last time
+  both were read together — what you would buy, what it cost then and at the last price check, Kalshi's chance, the
+  sportsbooks' chance, the gap, and the catch. (The big table at the top of the page is from the *last price check*,
+  and most price checks are not a sportsbook look, so gaps would rarely show up there.)
+- **How such gaps have done**: the graded record, in three groups — gaps over their threshold that could be bought,
+  gaps over it in a thin market, and smaller ones.
+
+**What "too few to say" means.** After each game GridSim grades the gaps it wrote down: did the contract win, and
+did Kalshi's price move toward the sportsbooks' number between the gap and kickoff? The second question is the one
+that can be answered first. If Kalshi usually moves toward the sportsbooks, their number carried information; if it
+does not, a gap means nothing. With only a handful of games an average is mostly luck, so under 30 graded games in a
+group GridSim only says *N games so far: too few to say.* From 30 games on it says *Kalshi's price moved X¢ toward*
+(or *away from*) *the sportsbooks' number by kickoff (±Y)*, where ±Y is the margin of error; when X is smaller than
+Y it adds that there is no clear move either way. Expect a first answer after about four weeks of games, for the
+group that fills up fastest. Whether the gaps make **money** takes far longer to know, a season or more, because
+single results swing much more than prices do.
+One more thing to know when reading it: the movement compares the price you would have paid (Kalshi's buy price)
+with the middle of Kalshi's buy and sell price at kickoff, so with no movement at all it comes out a little below
+zero.
+
+Gaps never reach your phone: the phone alerts are GridSim's own signals only.
 
 ## Getting updates
 
@@ -463,12 +566,14 @@ both numbers: the closing betting line, and GridSim's. The answer: **GridSim's d
 predict results.** Over the four seasons together a blend of the two was not better than the line alone — in one of the four (2025) a half-and-half blend was slightly better, within noise (weight for GridSim's side of a
 disagreement: −0.2 ± 0.2 on margins, −0.3 ± 0.2 on win chances, 0.0 ± 0.2 on totals — in other words zero).
 
-So wherever a Kalshi contract is rated, GridSim shows three numbers: the **market**'s chance, **GridSim**'s own, and
-the **adjusted** chance, which is the market's moved toward GridSim's by the weight GridSim has earned — today, none.
-The **edge** (adjusted minus cost) is therefore slightly negative everywhere: the cost of the fees and the gap between
-buy and sell prices. GridSim's own view is shown as its **lean**. Two things this is good for: a lean tells you which
-side of a game GridSim's simulation favours and by how much, and the same-game parlay pricing (how legs move
-together) is something the single prices don't tell you.
+So wherever a Kalshi contract is rated, GridSim shows the market's chance (the column **Kalshi**), **GridSim**'s own,
+and works with an **adjusted** chance, which is the market's moved toward GridSim's by the weight GridSim has earned —
+today, none. The **edge** (adjusted minus cost) is therefore slightly negative: the cost of the fees and the gap
+between buy and sell prices. (The one exception: with the sportsbook comparison set up, the market's chance is the
+sportsbooks' number whenever it was read together with Kalshi's prices, and then an edge can be positive. See *Kalshi
+against the sportsbooks* above.) GridSim's own view is shown as its **lean**. Two things this is good for: a lean
+tells you which side of a game GridSim's simulation favours and by how much, and the same-game parlay pricing (how
+legs move together) is something the single prices don't tell you.
 
 This is not fixed. GridSim keeps grading its own Kalshi record (Signals → *Ledger record*); if its leans start
 beating the closing price, the weight (`market_blend.weight` under *Settings → Config*) should go up, and edges will

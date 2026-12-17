@@ -4,27 +4,124 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
+import time
 import urllib.request
+from pathlib import Path
 
 from .config import REPO_ROOT, data_dir
 
+ENV_NAMES = (".env", ".env.txt")                   # Notepad / Explorer often add ".txt"
 
-def load_env() -> dict:
+
+def env_path() -> Path | None:
+    """The ONE file load_env reads (the first found), or None: your data folder first, then the code folder (older
+    installs); in each, .env before .env.txt."""
+    for root in (data_dir(), REPO_ROOT):
+        for name in ENV_NAMES:
+            if (root / name).is_file():
+                return root / name
+    return None
+
+
+def _env_key(line: str) -> str | None:
+    """The name a line of the file sets, or None for a blank line, a comment or anything else."""
+    s = line.strip()
+    return s.partition("=")[0].strip() if s and not s.startswith("#") and "=" in s else None
+
+
+def read_env() -> dict:
+    """What the .env file itself says (no environment variables mixed in)."""
     env = {}
-    p = None
-    for root in (data_dir(), REPO_ROOT):          # your data folder first; the code folder for older installs
-        for name in (".env", ".env.txt"):          # Notepad / Explorer often add ".txt"
-            if p is None and (root / name).is_file():
-                p = root / name
+    p = env_path()
     if p is not None:
         for line in p.read_text(encoding="utf-8-sig").splitlines():
-            line = line.strip()
-            if line and not line.startswith("#") and "=" in line:
-                k, _, v = line.partition("=")
-                env[k.strip()] = v.strip().strip('"').strip("'")
+            k = _env_key(line)
+            if k is not None:
+                env[k] = line.partition("=")[2].strip().strip('"').strip("'")
+    return env
+
+
+def load_env() -> dict:
+    """The file's values, with environment variables on top: a name set in Windows itself wins over the file."""
+    env = read_env()
     return {**env, **{k: v for k, v in os.environ.items() if k in env or k.isupper()}}
+
+
+def _env_edit(name: str, value: str | None) -> Path | None:
+    """Set (value) or remove (None) one NAME=value line, in the file load_env reads when that file is in the data
+    folder (a .env.txt stays a .env.txt: a new .env beside it would hide its other lines, e.g. the ntfy topic).
+    Otherwise the data folder's .env is created, starting as a copy of the code folder's file if there is one, so
+    nothing that file sets is lost when the new one takes over. Every other line and comment is kept as it is. The
+    new text goes to a file beside the target first and is then swapped in, so a crash never leaves half a file.
+    Returns the file written, or None when there was nothing to change. Nothing here prints or returns the value."""
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name or ""):
+        raise ValueError("That is not a usable setting name (letters, digits and _ only).")
+    src = env_path()
+    target = src if src is not None and src.parent == data_dir() else data_dir() / ".env"
+    text = ""
+    if src is not None:
+        try:
+            text = src.read_bytes().decode("utf-8-sig")
+        except UnicodeDecodeError:
+            raise ValueError(f"{src} is not saved as plain text (UTF-8), so GridSim cannot change it. Open it in "
+                             "Notepad and choose Save as → Encoding: UTF-8.") from None
+    eol = "\r\n" if "\r\n" in text else "\n"
+    lines, done = [], False
+    for line in text.splitlines():
+        if _env_key(line) != name:
+            lines.append(line)
+        elif value is not None and not done:       # in its old place; a second line of the same name is dropped
+            lines.append(f"{name}={value}")
+        done = done or _env_key(line) == name
+    if value is None and not done:
+        return None                                # not in the file: nothing to remove, nothing to create
+    if value is not None and not done:
+        lines.append(f"{name}={value}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(f"{target.name}.{os.getpid()}.partial")
+    try:
+        tmp.write_bytes((eol.join(lines) + eol if lines else "").encode("utf-8"))
+        try:                                       # the file holds secrets: on a shared (non-Windows) PC, yours only
+            os.chmod(tmp, (target.stat().st_mode & 0o777) if target.exists() else 0o600)
+        except OSError:
+            pass
+        for wait in (0, 0.2, 0.5, 1, 2):           # Windows: Notepad / a sync tool may hold the file for a moment
+            if wait:
+                time.sleep(wait)
+            try:
+                os.replace(tmp, target)
+                break
+            except PermissionError:
+                if wait == 2:
+                    raise
+    finally:
+        try:
+            tmp.unlink()                           # only still there when the swap failed: leave no copy behind
+        except OSError:
+            pass
+    return target
+
+
+def set_env(name: str, value: str) -> Path:
+    """Write NAME=value into the .env file (see _env_edit) and return that file. ValueError for a value that the
+    file cannot hold as one line and read back unchanged: empty, with a space / tab / line break or other control
+    character, or with a quote at either end. The messages never repeat the value."""
+    if not isinstance(value, str) or not value:
+        raise ValueError("There is nothing to save: the value is empty.")
+    if any(ch.isspace() or not ch.isprintable() for ch in value):
+        raise ValueError("The value has a space, a line break or an invisible character in it. Copy it again, "
+                         "without anything around it.")
+    if value[0] in "\"'" or value[-1] in "\"'":
+        raise ValueError("The value starts or ends with a quotation mark. Copy it again, without the quotes.")
+    return _env_edit(name, value)
+
+
+def remove_env(name: str) -> bool:
+    """Take NAME out of the .env file. True if a line was removed, False if the file did not set it."""
+    return _env_edit(name, None) is not None
 
 
 def send(cfg, title: str, message: str, url: str | None = None, priority: str = "default") -> list[str]:

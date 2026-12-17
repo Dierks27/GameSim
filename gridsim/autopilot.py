@@ -329,19 +329,25 @@ def _do(cfg: Config, key: str) -> str:
         return "downloaded"
     season, sched = _season_sched(cfg)
     if key == "grade":
+        from .gaps import grade_gaps
         from .live import grade
         from .scanner import grade_signals
         weeks = _grade_due(cfg, season, sched)
         n = sum(len(grade(cfg, season, wk, verbose=False)) for wk in weeks)
         todo = _signals_due(cfg, sched)
-        m = 0
+        m = k = 0
         if todo:
             m = grade_signals(cfg)
+            try:
+                k = grade_gaps(cfg)                              # Kalshi against the sportsbooks: its own record
+            except Exception:
+                k = 0                                            # (it must never hold up the signals' grading)
             fin = sched.filter(pl.col("home_score").is_not_null())["game_id"].to_list()
             _write(_dir(cfg) / "signals_graded.json", fin)
         if not weeks and not todo:
             return "nothing to grade"
-        return f"{n} game(s) graded" + (f", {m} Kalshi signal(s)" if m else "")
+        return (f"{n} game(s) graded" + (f", {m} Kalshi signal(s)" if m else "")
+                + (f", {k} sportsbook comparison(s)" if k else ""))
     if key == "learn":
         from . import learn as L
         if not L.enabled(cfg) or not L.missing_games(cfg, season):

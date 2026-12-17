@@ -48,13 +48,17 @@ with auto_tab:
         st.caption(f"Built from Kalshi's prices as of {when}: {res['legs_considered']} legs GridSim likes in "
                    f"{res['games_with_edges']} games, {res['checked']:,} combinations checked"
                    + (" (the search stopped there: more exist)" if res.get("partial") else "") + ". One leg per game.")
+        st.caption(common.books_caption([r for g_ in wb["games"].values() for r in (g_.get("rows") or [])],
+                                        wb.get("books_utc"), prices="those Kalshi prices"))
         common.callout(
             "<b>How these are made</b><ul>"
             "<li>Legs are sides GridSim rates at least "
             f"{100 * float(common.cfg().scanner['min_edge']):.0f} points above their cost, in markets that are not "
             "thin. One leg per game; different games are treated as independent, so chances are multiplied.</li>"
             "<li><b>All hit</b> is the <b>adjusted</b> chance — the best estimate, built from the market's own "
-            "numbers (see the box under the lists). GridSim's own, more optimistic number is next to it.</li>"
+            "numbers (see the box under the lists). GridSim's own, more optimistic number is next to it. For a leg "
+            "whose sportsbook lines were taken together with Kalshi's prices, the market's number is the "
+            "sportsbooks' fair chance; for every other leg it is Kalshi's own middle price.</li>"
             "<li><b>Costs</b> is the legs' costs today multiplied together: what $1 of payout would cost <i>if</i> "
             "the legs could be bought one after another at these prices, each win paying for the next leg. It is a "
             "yardstick, not a way to buy. Games played at the same time cannot be bought one after another (those "
@@ -90,8 +94,10 @@ with auto_tab:
                          f"by the adjusted chance · {100 * par['ev_sim']:+.0f}% if GridSim alone were right"),
                     ]))
                     st.markdown("\n".join(
-                        f"- **{x['matchup']}** — {x['what']} · costs {100 * x['cost']:.0f}¢ · market "
-                        f"{100 * x['p_market']:.0f}% · GridSim {100 * x['p_side']:.0f}% "
+                        f"- **{x['matchup']}** — {x['what']} · costs {100 * x['cost']:.0f}¢ · Kalshi "
+                        f"{100 * x['p_market']:.0f}%"
+                        + (f" · sportsbooks {common.books_cell(x)}" if x.get("p_books") is not None else "")
+                        + f" · GridSim {100 * x['p_side']:.0f}% "
                         f"{common.RATING_LABEL[x['rating']].split()[0]}"
                         + (f" · [open on Kalshi]({x['url']})" if x.get("url") else "") for x in par["legs"]))
                     if not par.get("can_roll"):

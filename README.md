@@ -90,6 +90,11 @@ gridsim slate --week 10          # every game of the week in parallel, one combi
 gridsim season                   # playoff / division / seed odds from the remaining schedule
 ```
 
+Sportsbooks (optional, `gridsim/books.py`, `gridsim/gaps.py`): with a free key from The Odds API (`ODDS_API_KEY` in the
+data folder's `.env`, entered under Settings → Sportsbooks) each price check also reads about ten sportsbooks' lines at
+fixed times before kickoff, inside the free 500 credits a month, and the board shows their de-vigged consensus next to
+every Kalshi contract; gaps are recorded and graded on their own (`signals/gaps.csv`, `gaps_graded.csv`). See DECISIONS.md.
+
 Push alerts: create a `.env` file in the data folder (`%USERPROFILE%\GridSim Data`, never committed) with
 `NTFY_TOPIC=your-private-topic-name` and install the free ntfy app on your phone, subscribed to that topic.
 Optional: `DISCORD_WEBHOOK_URL=...`. A market type (moneyline, spread, total) only sends alerts after it has a
@@ -237,10 +242,11 @@ Pages:
   starting QB; "Re-sim with these changes" writes them to the week's `overrides\<season>_wk<week>.yaml` in the data folder (the same
   file the CLI reads) and re-simulates. The Details tab shows the equivalent CLI command and downloads the HTML
   report / JSON. The first tab, **Kalshi prices**, lists both sides of every open Kalshi contract of the game against
-  the sim (cost with fee, return per $1, break-even %, sim %, edge) with the price check's rating, filterable to
-  contracts under 50¢.
+  the sim (cost with fee, return per $1, Kalshi's own chance, the sportsbooks' consensus when a key is set, sim %,
+  edge) with the price check's rating, filterable to contracts under 50¢.
 * **Signals**: the same board for every upcoming game of the week from the last saved price snapshot
-  (`scanner.week_board`, no network), with filters; the scan's own alert list; the graded record, also by price paid.
+  (`scanner.week_board`, no network), with filters; the scan's own alert list; Kalshi against the sportsbooks (the
+  last comparison's gaps and their graded record); the graded record, also by price paid.
 * **Parlays**: auto parlays across games from the week's edges (`gridsim.parlay`: one leg per game, legs treated as
   independent, grouped by chance of hitting) and a builder for same-game and cross-game parlays.
 

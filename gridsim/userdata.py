@@ -54,13 +54,16 @@ DATA_ITEMS = ("predictions", "signals", "positions", "overrides", "tuning", "bac
 CSV_KEYS = {
     "signals/ledger.csv": None,
     "signals/graded.csv": ("ts_utc", "ticker", "side"),
+    "signals/gaps.csv": None,                            # Kalshi against the sportsbooks (gridsim/gaps.py)
+    "signals/gaps_graded.csv": ("ts_utc", "ticker", "side"),
     "predictions/scorecard.csv": ("game_id",),           # one graded row per game: the latest pre-kickoff one
     "predictions/scorecard_reconstructed.csv": ("game_id",),
     "predictions/scorecard_by_lockin.csv": ("game_id", "pred_file"),   # every lock-in, by day
     "tuning/history.csv": None,
     "positions/alerts.csv": None,
 }
-SKIP_NAMES = {"gui_tune.pid", ".DS_Store", "Thumbs.db", "desktop.ini"}
+# (gaps_last.json: the last sportsbook comparison, rebuilt from signals/gaps.csv when it is missing)
+SKIP_NAMES = {"gui_tune.pid", ".DS_Store", "Thumbs.db", "desktop.ini", "gaps_last.json"}
 SKIP_SUFFIXES = (".partial", ".lock")
 REGIME_TEMPLATE = ("# Coaching / play-caller changes (yours). Plays by that team before `date` get regime.pre_change_weight\n"
                    "# (config.yaml) for play-call tendencies only. Example:\n"
@@ -310,7 +313,8 @@ def counts(d: Path | None = None) -> dict:
 # never deletes are checked: frozen predictions, Kalshi price snapshots, tuning / check-up / backtest runs, and the
 # rows of the append-only record files. Lineup files, settings and .env can be changed or removed on purpose.
 INVENTORY_DIRS = ("predictions", "signals/snapshots", "tuning", "backtests", "diagnose")
-ROW_FILES = {"signals/ledger.csv": "ts_utc", "signals/graded.csv": "ts_utc", "predictions/scorecard.csv": "game_id",
+ROW_FILES = {"signals/ledger.csv": "ts_utc", "signals/graded.csv": "ts_utc", "signals/gaps.csv": "ts_utc",
+             "signals/gaps_graded.csv": "ts_utc", "predictions/scorecard.csv": "game_id",
              "predictions/scorecard_reconstructed.csv": "game_id", "predictions/scorecard_by_lockin.csv": "pred_file",
              "tuning/history.csv": "promoted_at", "positions/alerts.csv": "ts_utc"}
 _INV_SKIP = {"gui_tune.log", "gui_tune.pid"}
@@ -404,6 +408,7 @@ def missing_from(info: dict, cur: dict, cur_counts: dict) -> list[str]:
             by[lab] = by.get(lab, 0) + 1
         out += [f"{n} {k}" for k, n in by.items()]
     names = {"signals/ledger.csv": "signal records", "signals/graded.csv": "graded signals",
+             "signals/gaps.csv": "sportsbook comparison records", "signals/gaps_graded.csv": "graded sportsbook comparisons",
              "predictions/scorecard.csv": "graded games", "predictions/scorecard_reconstructed.csv":
              "graded reconstructed games", "predictions/scorecard_by_lockin.csv": "graded lock-ins",
              "tuning/history.csv": "tuning history rows", "positions/alerts.csv": "position alerts"}

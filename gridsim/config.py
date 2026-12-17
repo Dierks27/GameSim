@@ -116,9 +116,9 @@ def build_hash(raw: dict[str, Any]) -> str:
 
 # Sections that never change a simulation or a locked-in prediction (where backups go, how many CPU cores / how much
 # memory long jobs may use, the position watch, how the app shows things, how Kalshi prices are weighed against the
-# sim) are left out of the config hash, so
+# sim, the sportsbook comparison) are left out of the config hash, so
 # changing them doesn't split the Scorecard into a new config version or invalidate cached sims.
-HASH_EXCLUDE = {"backup", "resources", "watch", "display", "market_blend"}
+HASH_EXCLUDE = {"backup", "resources", "watch", "display", "market_blend", "books"}
 
 
 # Raised whenever the simulation code itself changes what it predicts (a fix to the model, not a setting). It is part

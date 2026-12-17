@@ -119,6 +119,11 @@ with kalshi_tab:
         elif not (mk.get("moneyline") or mk.get("spread") or mk.get("total")):
             st.info("Kalshi lists no open contracts for this game right now (they usually open early in the week).")
         else:
+            try:                             # the sportsbooks' lines the last price check saved (no request here)
+                from gridsim import gaps
+                gaps.attach(common.cfg(), mk, slate_game)
+            except Exception:
+                mk.pop("books", None)
             board = scanner.game_board(common.cfg(), summ, mk)
             try:
                 seen = dt.datetime.fromisoformat(mk["fetched_utc"]).astimezone().strftime("%I:%M %p").lstrip("0")
@@ -126,6 +131,7 @@ with kalshi_tab:
                 seen = "just now"
             c1.caption(f"Kalshi's prices as of {seen}, against this page's simulation ({n:,} sims). "
                        "**Read-only**: GridSim never places orders.")
+            c1.caption(common.books_caption(board, (mk.get("books") or {}).get("fetched_utc")))
             f1, f2, f3 = st.columns([3, 2, 2], vertical_alignment="bottom")
             with f1:
                 band = common.price_filter()
@@ -143,15 +149,17 @@ with kalshi_tab:
                  (f"{sum(r['rating'] == 'signal' for r in edge_rows)} pass every rule · "
                   f"{sum(r['rating'] == 'unproven' for r in edge_rows)} unproven · "
                   f"{sum(r['rating'] == 'catch' for r in edge_rows)} with a catch") if edge_rows
-                 else "none: every price is at or above the adjusted chance"),
+                 else "none: every price is at or above the estimate it is measured against"),
                 ("GridSim leans", f"{len(leans)}",
                  f"sides GridSim alone rates at least {100 * float(common.cfg().scanner['min_edge']):.0f} points above their cost"),
                 ("Top of the list", hr.esc(top["what"]) if top else "—",
-                 hr.esc(f"costs {100 * top['cost']:.0f}¢ · market {100 * top['p_market']:.0f}% · GridSim "
-                        f"{100 * top['p_side']:.0f}% · adjusted {100 * top['p_adj']:.0f}%") if top else ""),
+                 hr.esc(f"costs {100 * top['cost']:.0f}¢ · Kalshi {100 * top['p_market']:.0f}%"
+                        + (f" · sportsbooks {common.books_cell(top)}" if top.get("p_books") is not None else "")
+                        + f" · GridSim {100 * top['p_side']:.0f}% · adjusted {100 * top['p_adj']:.0f}%") if top else ""),
             ]))
             if rows:
                 common.board(rows)
+                common.books_note(rows)
             else:
                 st.caption("Nothing to show with these choices.")
             common.blend_note()
@@ -162,16 +170,30 @@ with kalshi_tab:
             if av_q:
                 st.caption("Questionable: " + ", ".join(f"{p['name']} ({100 * p['p_play']:.0f}% to play)" for p in av_q)
                            + ". GridSim's numbers here mix both cases; the **Lineup** tab lets you try him out and in.")
+            _bc = common.books_settings()
             with st.expander("How to read this table"):
                 st.markdown(
                     "- **You buy** — the thing that has to happen for the contract to pay one dollar.\n"
                     "- **Costs** — Kalshi's price right now plus its fee. **Pays** — what comes back for every dollar "
                     "put in if it wins.\n"
-                    "- **Market** — how often the market thinks it wins (the middle of Kalshi's buy and sell price). "
-                    "**GridSim** — how often it won in the simulations, ± its margin of error.\n"
-                    "- **Edge** = the adjusted chance − costs (see the box above). **Lean** = GridSim − costs: the "
-                    "edge there would be if GridSim alone were right.\n"
-                    f"- 🟢 **Signal** — an adjusted edge of at least {100 * float(common.cfg().scanner['min_edge']):.0f} "
+                    "- **Kalshi** — how often Kalshi's own market thinks it wins (the middle of its buy and sell "
+                    "price). **GridSim** — how often it won in the simulations, ± its margin of error.\n"
+                    "- **Sportsbooks** — the chance about ten sportsbooks give the same thing, from their who-wins, "
+                    "point-spread and total lines with their margin taken out. A sportsbook posts one spread and one "
+                    "total per game; the chance for Kalshi's other lines is worked out from those with a table of how "
+                    "NFL games have ended, good to about 1 or 2 points. A dash means there is no number; *3 h old* or "
+                    "*not used* next to it means it is shown for comparison only.\n"
+                    "- **Edge** = the best outside estimate − costs (see the box above). **Lean** = GridSim − costs: "
+                    "the edge there would be if GridSim alone were right.\n"
+                    "- **When the sportsbooks' lines were read within "
+                    f"{float(_bc['pair_max_gap_minutes']):.0f} minutes of Kalshi's prices**, the outside estimate is the "
+                    "sportsbooks' chance, so the edge is how far Kalshi's cost is below the sportsbooks' number. It "
+                    f"counts as an edge only from {100 * float(_bc['min_gap']):.0f} points plus an allowance for the "
+                    "method's own error and for how far the sportsbooks disagree with each other, and it stays "
+                    "🟡 **Unproven** until GridSim's own record of such gaps (Signals → *Kalshi against the "
+                    "sportsbooks*) has earned trust. At any other time the outside estimate is Kalshi's own middle "
+                    "price. A gap is a fact about two prices at one moment, not a forecast.\n"
+                    f"- 🟢 **Signal** — an edge of at least {100 * float(common.cfg().scanner['min_edge']):.0f} "
                     "points that passes every rule, including a proven record for that type of contract. "
                     "🟡 **Unproven** — the same without the record. 🟠 **Catch** — an edge with a problem.\n"
                     "- ⚪ **Lean** — no edge after adjusting, but GridSim alone rates it at least "
@@ -181,7 +203,9 @@ with kalshi_tab:
                     "market, where the price shown may not be one you can really get. *inside the margin of error* — "
                     "more sims would settle it (raise **Sims per game** on the left). *sim is … h old* — press "
                     "**Re-simulate**. *far from the market — check the news* — when GridSim and the market are this "
-                    "far apart, GridSim is usually missing something (an injury, a quarterback change).\n"
+                    "far apart, GridSim is usually missing something (an injury, a quarterback change). "
+                    "*unusually large — … one of the two prices is probably old* — Kalshi and the sportsbooks are "
+                    "rarely 10 points apart for long. *no record yet …* — too few graded games of that kind so far.\n"
                     "- Rest the mouse on a column heading to see what it means.\n\n"
                     "The numbers are facts about prices and simulations. Whether to buy is your call.")
             st.page_link(common.POSITIONS_PAGE, label="Bought one? Add it on My positions so GridSim watches it",

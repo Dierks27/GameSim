@@ -145,6 +145,13 @@ def grade(cfg: Config, season: int, week: int, verbose: bool = True) -> list[dic
             print(f"graded {n} market signals")
     except Exception as e:
         print(f"  signal grading skipped: {e}")
+    try:
+        from .gaps import grade_gaps
+        n = grade_gaps(cfg)
+        if verbose and n:
+            print(f"graded {n} sportsbook comparisons")
+    except Exception as e:
+        print(f"  sportsbook comparison grading skipped: {e}")
     from .userdata import auto_backup
     auto_backup(cfg, "grade")
     return rows

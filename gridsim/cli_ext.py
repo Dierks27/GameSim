@@ -241,9 +241,14 @@ def cmd_watch(args) -> int:
 
 def cmd_signals(args) -> int:
     from .config import load_config
+    from .gaps import grade_gaps
     from .scanner import grade_signals, signals_report
     cfg = load_config(args.config)
     grade_signals(cfg)
+    try:
+        grade_gaps(cfg)                                 # Kalshi against the sportsbooks: graded alongside
+    except Exception as e:
+        print(f"  sportsbook comparison grading skipped: {e}")
     print(signals_report(cfg, args.season))
     return 0
 

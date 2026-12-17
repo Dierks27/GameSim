@@ -797,3 +797,181 @@ out-of-sample test of that one choice; the strength (0.5 against a leave-one-sea
 not searched. A team that changes quarterback keeps its correction, although part of the miss belonged to the old
 one. The Scorecard's first weeks with the new config hash will be few games: judge it over the rest of the season.
 
+
+## Kalshi against the sportsbooks (2026-12-17)
+
+**Question from the user:** would it help to compare Kalshi's prices with what the sportsbooks say? **Answer:** it does
+two things, and only the first is proven. It gives a second, independent price for every Kalshi contract, built from
+about ten sportsbooks, so a Kalshi price that is out of line stands out. Whether buying those out-of-line contracts
+makes money is not proven: the feature records every gap and grades it, and that record is the only thing that can
+answer it. After roughly four weeks it can say whether Kalshi's price tends to move toward the sportsbooks' number;
+profit and loss needs a season or more.
+
+**Where the lines come from** (`gridsim/books.py`). One call to The Odds API returns the whole NFL slate: who-wins,
+spread and total for an explicit list of ten books (`books.bookmakers`: draftkings, fanduel, betmgm, betrivers,
+bovada, betonlineag, lowvig, betus, mybookieag, pinnacle). The explicit list keeps exchanges (Kalshi itself,
+Polymarket) out of the consensus, and ten books are charged as one region: 3 credits a look. That charge is from the
+documentation only, so the planner uses the cost the API reports (`x-requests-last`). The key goes in the
+`x-api-key` header and is stored nowhere but the data folder's `.env`. The old code asked the API on every fresh
+simulation of an upcoming game and never used the answer; that call is gone (`api.run_game`,
+`markets.sportsbook_odds`).
+
+**Budget arithmetic.** The free plan is 500 credits a month. A look is due when a mark before a kickoff window has
+passed since the last good look (kickoffs within 30 minutes share a window); one look satisfies every passed mark.
+
+| Plan level | Marks before each kickoff window | Daily look | Typical week (5 windows) |
+|---|---|---|---|
+| full | 24 h, 6 h, 2 h, 45 min | yes | about 23 looks, 69 credits |
+| lean | 6 h, 45 min | yes | about 14 looks, 42 credits |
+| closing | 45 min | no | about 5 looks, 15 credits |
+| paused | none | no | 0 |
+
+A heavy December week (seven windows) is about 31 looks, 93 credits. The level is the richest one whose exact need
+(marks left before the 1st, from the schedule file, times the observed cost) fits the credits left minus
+`books.reserve_credits` (30), so a month with five game weeks steps down by itself instead of running dry. The
+45-minute mark is hit by the half-hourly price check 20 to 35 minutes before kickoff: that look is the sportsbooks'
+closing number. No game left in the week's slate means no look, so the offseason costs nothing. Only the price check
+(`scanner.scan`) ever asks; no page does (a test reads every file under `app/` for it).
+
+**From a book's lines to a number per Kalshi contract.** Each book posts one spread and one total with two prices;
+Kalshi lists a ladder of strikes. The conversion:
+
+- Home margin `m` (an integer from −70 to 80): `pmf(m | mu) ∝ K(|m|) · exp(−(m − mu)² / (2 · 13.0²))`. `K` is a table
+  of key-number weights (a margin of 3 counts 2.91, of 7 counts 1.83, of 0 counts 0.13 …) fitted on 2015 through week
+  15 of 2026, 3,236 games. Each book is anchored at its own point and de-vigged price (`mu_b` solves
+  `P(m > S) / (1 − P(m = S)) = p`), and the consensus is the **median of the `mu_b`**. A median of points and prices
+  taken separately is wrong by 2.2¢ on average (p90 4.2¢): half a point of line at the same price is that much.
+- Totals: the same with `K ≡ 1`, a normal with sd 13.2 over integer totals.
+- Who wins: no ladder; the median de-vigged price, with the power method (−300/+245 gives 0.7347 against 0.7213
+  proportional; proportional understates heavy favourites: in the 0.86+ bucket it averaged 0.886, power 0.903,
+  results 0.917 ± 0.019). Spreads and totals use the proportional method, which is how the table was fitted; the
+  methods differ by at most 0.2¢ near even money.
+- Kalshi pays 50¢ a side on a tie where sportsbooks refund, so "TEAM wins" = `p · (1 − tie) + tie / 2`; playoff
+  games cannot tie.
+- Check values (tests and the Windows smoke test): spread 3.0 at a fair 50% gives mu 3.447, win 0.5972, tie 0.0038,
+  over 3.5 = 0.4564.
+
+**Validation of the spread ladder** (researcher's runs on `schedules.parquet`; 2019–2025, 1,960 games, half-point
+strikes within ±10.5 of the main spread, each season predicted from earlier seasons only):
+
+| Method | Log loss per strike |
+|---|---|
+| Naive normal, sd 13.3 | 0.61433 |
+| Anchored normal | 0.61335 |
+| Pooled push chart | 0.61261 |
+| Push chart by spread size | 0.61098 |
+| Raw margins of similar-spread games, tilted | 0.61063 |
+| **Shipped: normal × key-number weights, 2015+** | **0.61037** |
+
+Against the naive normal that is −3.96 ± 0.87 (×10⁻³), better in each of the 8 test seasons; Brier 0.21063 against
+0.21228. Fitting on 2015+ beats 2006+ by 0.45 ± 0.19: the 2015 extra-point change moved the key-number rates, and
+the spread of margin around the line has been 12.7 since then (the usual 13.3 is out of date). Nothing else earned
+its place: per-spread-size weights (+0.11 ± 0.10 worse), sigma by spread or total, locating by the who-wins price
+(+0.86 ± 0.46 worse), a Student-t or skewed base.
+
+The direct accuracy check is the model's win chance, derived from the spread alone, against the same book's own
+de-vigged who-wins price:
+
+| Strike's distance from the main spread | Shipped: mean error (p90) | Naive: mean error |
+|---|---|---|
+| 3.5–4.5 points | 0.84¢ (1.7¢) | 3.0¢ |
+| 7–7.5 points | 0.86¢ (1.75¢) | 4.7¢ |
+| 8–10.5 points | 1.0¢ (2.3¢) | 3.5¢ |
+| 11+ points | 2.0¢ (3.9¢) | 2.6¢ |
+
+Working figure: about 1¢ typical and 2¢ at p90 inside ±10.5 points. **Totals:** every method tested lies between
+0.63673 and 0.63718, inside the noise. Skew and total key numbers (37, 41, 44, 51) are real but move prices 0.5–0.8¢,
+which about 2,000 games cannot prove, so the plain anchored normal ships and the error allowance covers the
+difference. Totals have no direct check like the who-wins test; their 2¢ rests on method agreement only.
+
+**Why the table is shipped as constants** (`SPREAD_K`, `SPREAD_SIGMA`, `TOTAL_SD`, `LADDER_REV = 1` in the code).
+A refit on the user's PC would silently change every fair number and split the graded record, and one more season
+adds under 9% to the 3,236 games. Python constants, not a data file, because `pyproject.toml` packages only
+`gridsim` without package data, so the installer build could drop a file. The developer refits once a season with
+`books.fit_spread_k(sched)` (a test reproduces the shipped table from the cached schedule) and bumps `LADDER_REV`;
+every saved consensus and every recorded gap carries the revision it was made with.
+
+**Which book lines count, and when the number is used** (config section `books`, left out of the config hash, so no
+cached simulation or locked-in prediction changes; the hash is still 153bd54058):
+
+| Setting | Value | Reason |
+|---|---|---|
+| `max_market_age_minutes` | 10 | a suspended line lingers in the feed for about 15 minutes |
+| price band | 30–70% | a "main" line priced far from even is not a main line |
+| `min_books` | 5 | the researcher said 4, but betonlineag/lowvig and probably betus/mybookieag share lines, so 4 can be 2 opinions |
+| `ml_spread_check` | 0.03 | who-wins and spread prices that do not fit together mean stale or broken data, not a Kalshi gap. Measured as how far the spread's win chance lies outside the range between the two de-vig readings of the who-wins price (they are 2–3¢ apart on a heavy favourite, and the table above was made against a reading in between). Against the power reading alone, consistent closing lines since 2019 failed 0.5% of the time at 3.5–6.5 points, 5% at 7–9.5, 12% at 10–10.5 and 44% beyond; against the range 0.1%, 0.3%, 0% and 3% |
+| `spread_range_points`, `max_main_spread` | 10.5, 10.5 | beyond that the check above is 2.0¢ mean, 3.9¢ p90 |
+| `total_range_points` | 9.5 | strikes further out were not evaluated |
+| `pair_max_gap_minutes` | 15 | a stale line against a fresh Kalshi price is the classic false edge; half a point of line is 2.2¢ |
+| `model_error` | who-wins 0.01 (or the gap between the two de-vig methods, if larger), spread 0.02, total 0.02 | the p90 above |
+| `min_gap` | 0.02 | a gap under about 3¢ against Kalshi's mid means nothing; after the fee (1.75¢ at 50¢) 2¢ plus the allowances is about 4¢ for a ladder contract, the size of `scanner.min_edge` |
+| `strong_gap` | 0.04 | 2¢ more |
+| `display_max_age_hours` | 24 | an older number is not shown at all |
+
+The price check reads the sportsbooks first and all Kalshi series right after, so the two are seconds apart whatever
+the re-simulations take. (Before, the Kalshi client kept each series for the whole check while every game was stamped
+with the time it was looked at; the snapshot now carries `quotes_utc`, the oldest read.) The consensus is saved with
+the game's Kalshi prices in the snapshot as locations, about 500 bytes a game, so any strike can be recomputed later
+and the last snapshot before kickoff holds the sportsbooks' closing number.
+
+In `markets.both_sides` the sportsbooks' number becomes the **base** of the adjusted chance only for a usable pair:
+two-sided Kalshi quote, reads at most 15 minutes apart, at least 5 fresh books, the consistency check passed, strike
+in range, game not started. Otherwise the base is Kalshi's own mid and every number is exactly what it was (a test
+compares with a word-for-word copy of the old code). An older sportsbook number is still shown, with its age, and
+never used. For a row on the sportsbooks' base, `scanner.game_board` calls it an edge from
+`min_gap + model error + disagreement between the books` (half the difference of the contract's chance at the
+quartile books); a liquidity failure or an unknown depth makes it a Catch; it is Unproven until the gap record has
+`scanner.trust_min_graded` (50) graded games with positive closing-line value after the fee and non-negative P&L;
+the sim's own margin-of-error and age rules apply only when `market_blend.weight` is above 0. A gap of 10¢ or more
+gets "unusually large — check the news; one of the two prices is probably old".
+
+Why the base and not just an extra column: with the measured blend weight of 0 the edge column was the cost of
+trading on every row, which says nothing. Standing on the outside price gives it a meaning, and the three safeguards
+(tight pairing, a threshold that includes the error, its own unproven record) keep it from reading as advice.
+
+**Its own record** (`gridsim/gaps.py`; the signal ledger, `evaluate`, phone alerts and the position watch are
+untouched and stay sim-only). `signals/gaps.csv` gets one row per side with a gap of at least `min_gap`, only at a
+usable pair, at three levels: `flag` (over its threshold, buyable), `thin` (over it, fails a liquidity rule), `near`
+(between `min_gap` and the threshold, kept to see whether bigger gaps do better). `gaps_graded.csv` adds the result,
+flat-unit P&L after fees, CLV against Kalshi's closing mid, and CLV against the sportsbooks' own closing number (their
+last look within 90 minutes of kickoff). Gaps never reach the phone in this version.
+
+**On the pages** (`app/common.py`, Game, This Week, Signals, Parlays; Settings → Sportsbooks holds the key).
+
+- The board's "market" column is now **Kalshi**, and there is a **sportsbooks** column: the chance, with its age on
+  a second line when the lines are older than the Kalshi prices beside them, or "not used" when it is not the base
+  for another reason (a note under the table says which). With no key and nothing to show, the column is left out
+  and the page says one line instead; the table is then the one it always was.
+- A wider table must not start scrolling sideways. With the column, one more column drops out at each narrow-window
+  step (pays and the lean can be worked out from what stays; Kalshi's mid nearly), the heading may break in two, and
+  the age stands under the number instead of beside it. Checked by drawing the old and the new board from the same
+  rows in headless Chrome at a dozen window widths, in a box as wide as the page beside the open menu: both fit from
+  a window of about 1,200 px up and turn into cards below 900 px; in between, where the old board already ran 30 to
+  170 px over with the menu open, the new one needs 10 to 20 px more. Without a key the two are the same table.
+- Only about one price check in ten is also a sportsbook look, so the board of the last price check rarely shows a
+  sportsbook-based edge. Signals therefore lists the gaps of the **last comparison** from the gap record, with the
+  cost then and the cost at the last price check.
+- The record is shown by level. Under 30 graded games in a level the page says only "N games so far: too few to
+  say"; from 30 on, how far Kalshi's price moved toward or away from the sportsbooks' number, ± 1.96 standard errors
+  across games, and "no clear move" when the movement is inside that margin. 30 games resolves an average to roughly
+  ±1.5 to 2¢ (an estimate that assumes a spread of 3 to 4¢ per contract), which is the size that matters here.
+
+**What is unproven, and the limits.**
+
+- **The sportsbooks are not proven better than Kalshi.** Favourites covered 46.6% in 2019–22 and 49.9% in 2023–26,
+  which swings every strike by 2 to 4¢ per era. The conversion is tight enough that a gap over about 4¢ is a real
+  disagreement between the two; whether betting those gaps wins is not answered by any of the numbers above.
+- **No real key was used in development.** Not verified against the live service: the 3-credit cost of a ten-book
+  list, whether the free key check returns the credit counters, the exact answer when the credits run out. Each is
+  made safe by reading the counters when they are there and tolerating their absence.
+- The ladder was fitted and tested on closing lines from one source; live use is mid-week across ten books.
+- Flags will be few on liquid who-wins contracts and common on thin ladder strikes, where they rate as Catch.
+- CLV is slightly negative by construction for a gap seen at the last comparison (a mid against an ask). Counting
+  each contract's first sighting limits this, and the page says so.
+- Pinnacle's lines come from its public website "which may incur a delay"; the 10-minute rule will often drop it.
+- The PC must be on for the looks before kickoff; a missed 45-minute mark means no closing sportsbook number.
+- The key sits in `.env`, which is part of every backup (OneDrive by default); Settings says so.
+- The board still needs a simulation per game. Recording gaps does not, but the price check skips a game whose
+  simulation fails before it reads that game's prices.
+- Not built: the "who was closer, Kalshi or the sportsbooks" table (a Brier comparison per finished game). The two
+  differ by 1 to 2¢, so it would read "too close to call" for a long time.

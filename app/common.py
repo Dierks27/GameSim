@@ -97,6 +97,7 @@ _APP_CSS = """
 .gs .tbl td.n { white-space: pre; }
 .gs .tbl td.c, .gs .tbl th.c { text-align: center; white-space: nowrap; }
 .gs .tbl td.k { white-space: nowrap; min-width: 0; }
+.gs .tbl th.b { white-space: normal; }
 .gs .tbl td.pos { color: #0ca30c; font-weight: 600; }
 .gs .tbl td.neg { color: var(--ink2); }
 .gs .tbl tr:last-child td { border-bottom: 0; }
@@ -642,20 +643,27 @@ RATING_LABEL = {"signal": "🟢 Signal", "unproven": "🟡 Unproven", "catch": "
 EDGE_RATINGS = ("signal", "unproven", "catch")
 MARKET_LABEL = {"moneyline": "Who wins", "spread": "Spread", "total": "Total points"}
 BOARD_HELP = {
-    "rating": "🟢 Signal: an adjusted edge that passes every rule. 🟡 Unproven: the same, without a proven record yet. "
-              "🟠 Catch: an adjusted edge with a problem (see the last column). ⚪ Lean: no edge after adjusting, but "
-              "GridSim alone rates it well above its cost.",
+    "rating": "🟢 Signal: an edge that passes every rule. 🟡 Unproven: the same, without a proven record yet. "
+              "🟠 Catch: an edge with a problem (see the catch column). ⚪ Lean: no edge, but GridSim alone rates it "
+              "well above its cost.",
     "you buy": "What has to happen for the contract to pay $1.",
     "costs": "Kalshi's price to buy it now, plus Kalshi's fee.",
     "pays": "What you get back for every $1 put in if it wins (your $1 included).",
-    "market": "The market's own chance for it: the middle of Kalshi's buy and sell price.",
+    "Kalshi": "Kalshi's own chance for it: the middle of Kalshi's buy and sell price.",
+    "sportsbooks": "The chance the sportsbooks give it: about ten sportsbooks' who-wins, point-spread and total "
+                   "lines with their margin taken out. An age next to it (3 h old) means their lines were taken that "
+                   "long before these Kalshi prices; then, and where it says not used, the number is shown for "
+                   "comparison and is not what the edge is counted from. A dash: no sportsbook number for this "
+                   "contract.",
     "GridSim": "How often it won in GridSim's simulations, ± its margin of error.",
-    "adjusted": "The best estimate: the market's chance, moved toward GridSim's by as much as GridSim's "
+    "adjusted": "The best estimate: the outside estimate (see edge), moved toward GridSim's by as much as GridSim's "
                 "disagreements have been worth in the past.",
-    "edge": "Adjusted chance minus the cost, in points. Positive = worth more than it costs.",
+    "edge": "The best outside estimate minus the cost. The estimate is the sportsbooks' fair chance when it was "
+            "taken together with Kalshi's price; otherwise Kalshi's own middle price.",
     "lean": "GridSim's own chance minus the cost: the edge there would be if GridSim alone were right. Its opinion, "
             "not a proven edge.",
-    "catch": "Why to be careful with this row: a thin market, too few sims, or far from the market.",
+    "catch": "Why to be careful with this row: a thin market, too few sims, far from the market, or no record yet.",
+    "open": "Opens this game's page on Kalshi in the browser. GridSim itself only reads prices.",
 }
 
 
@@ -682,12 +690,23 @@ kalshi_contracts.clear = _kalshi_contracts.clear          # "Refresh prices" but
 @st.cache_data(ttl=3600, show_spinner=False)
 def _week_board(season: int | None, week: int | None, stamp: str, cfg_hash: str) -> dict:
     from gridsim import scanner
-    return scanner.week_board(cfg(), season, week)
+    before = dt.datetime.now(dt.timezone.utc)
+    wb = scanner.week_board(cfg(), season, week)
+    # when the sportsbooks' lines on this board were taken (every row of one price check carries the same lines; a
+    # row knows their age when the board was built)
+    ages = [r["books_age_min"] for g in wb["games"].values() for r in (g.get("rows") or [])
+            if r.get("books_age_min") is not None]
+    wb["books_utc"] = (before - dt.timedelta(minutes=min(ages))).isoformat(timespec="seconds") if ages else None
+    return wb
 
 
 def week_board(season: int | None, week: int | None) -> dict:
-    """Every upcoming game's contracts as of the last price check (see scanner.week_board). Re-read only when a new
-    price snapshot, a new sim or a new grading exists."""
+    """Every upcoming game's contracts as of the last price check (see scanner.week_board), plus "books_utc": when
+    the sportsbooks' lines saved with it were taken (None: none). Re-read only when a new price snapshot, a new sim,
+    a new grading or a changed setting exists."""
+    import hashlib
+    import json
+
     from gridsim import scanner
     c = cfg()
     try:
@@ -695,15 +714,19 @@ def week_board(season: int | None, week: int | None) -> dict:
         snap = scanner.latest_snapshot(c, s_, w_)
         cache = c.resolve_path("out/cache")
         newest = max((p.stat().st_mtime for p in cache.glob("*.json")), default=0) if cache.exists() else 0
-        graded = c.resolve_path("signals") / "graded.csv"
+        sig = c.resolve_path("signals")
+        graded, gaps_graded = sig / "graded.csv", sig / "gaps_graded.csv"
         from gridsim.markets import blend_weight
-        # (market_blend is left out of the config hash — it never changes a sim — but it changes every rating here)
+        # (market_blend and books are left out of the config hash — they never change a sim — but they change every
+        # rating here; the record of sportsbook gaps decides between 🟡 and 🟢 for a sportsbook-based edge)
+        bk = hashlib.sha1(json.dumps(c.raw.get("books") or {}, sort_keys=True, default=str).encode()).hexdigest()[:10]
         stamp = (f"{snap.name if snap else ''}|{newest}|{graded.stat().st_mtime if graded.exists() else 0}"
-                 f"|w{blend_weight(c)}")
+                 f"|w{blend_weight(c)}|b{bk}|{gaps_graded.stat().st_mtime if gaps_graded.exists() else 0}")
         # the minute is part of the key near kickoffs only through the snapshot name; started games drop out at the next check
         return _week_board(season, week, stamp, c.hash)
     except Exception as e:
-        return {"ts_utc": None, "season": season, "week": week, "games": {}, "error": f"{type(e).__name__}: {e}"}
+        return {"ts_utc": None, "season": season, "week": week, "games": {}, "books_utc": None,
+                "error": f"{type(e).__name__}: {e}"}
 
 
 def board_empty_text(wb: dict, scan_hint: str) -> str:
@@ -771,32 +794,203 @@ def _pct1(p: float) -> str:
     return f"{100 * p:.1f}".rstrip("0").rstrip(".") + "%"
 
 
-def board_table(rows: list[dict], game: bool = False) -> list[dict]:
-    """Board rows (scanner.game_board) as plain table rows (see board())."""
+def board_table(rows: list[dict], game: bool = False, with_books: bool | None = None) -> list[dict]:
+    """Board rows (scanner.game_board) as plain table rows (see board()). with_books: the sportsbooks column; by
+    default it is there whenever the comparison is on or a row carries a sportsbook number (see books_column)."""
     from gridsim.markets import blend_weight
-    adj = blend_weight(cfg()) > 0            # with weight 0 the adjusted chance IS the market's: no second column
+    adj = blend_weight(cfg()) > 0            # with weight 0 the adjusted chance IS the outside estimate: no second column
+    with_books = books_column(rows) if with_books is None else with_books
+    limit = books_pair_limit()
     out = []
     for r in rows:
         d = {"rating": RATING_LABEL.get(r["rating"], r["rating"]) + (" (strong)" if r.get("confidence") == "strong" else "")}
         if game:
             d["game"] = r.get("matchup")
-        d.update({"you buy": r["what"], "costs": 100 * r["cost"], "pays": r["pays"], "market": _pct1(r["p_market"]),
-                  "GridSim": f"{100 * r['p_side']:.0f}% ±{100 * (r.get('moe') or 0):.0f}"})
+        d.update({"you buy": r["what"], "costs": 100 * r["cost"], "pays": r["pays"], "Kalshi": _pct1(r["p_market"])})
+        if with_books:                       # ("46%" over "3 h old": a second line in the cell, not a wider column)
+            cell = books_cell(r, limit)
+            d["sportsbooks"] = cell and cell.replace(" · ", "\n")
+        d["GridSim"] = f"{100 * r['p_side']:.0f}% ±{100 * (r.get('moe') or 0):.0f}"
         if adj:
             d["adjusted"] = _pct1(r["p_adj"])
         d.update({"edge": 100 * r["edge"], "lean": 100 * r["lean"], "catch": "; ".join(r.get("catches") or []),
-                  "Kalshi": r.get("url")})
+                  "open": r.get("url")})
         out.append(d)
     return out
 
 
+BOOKS_HEAD = "sports\u00adbooks"       # (a soft hyphen: in a narrow table the heading breaks instead of widening it)
+
+
+def board_hide(game: bool, with_books: bool) -> dict:
+    """Which board columns drop out in a narrow window (table_html's hide levels). Without the sportsbooks column
+    the table is the one it always was; with it, one more column goes at each step, so the table is never wider.
+    What goes first can be worked out from what stays: pays from costs, the lean from GridSim and costs, Kalshi's
+    middle price (nearly) from costs."""
+    if with_books:
+        return {"pays": 2, "lean": 2, "Kalshi": 3} if game else {"pays": 2, "Kalshi": 3}
+    return {"pays": 2, "Kalshi": 3} if game else {"pays": 3}
+
+
 def board(rows: list[dict], game: bool = False, height: int | None = 640) -> None:
     """The contract table of the Game, Signals and parlay pages: fits the page, no sideways scrolling."""
-    table(board_table(rows, game=game), help=BOARD_HELP, link={"Kalshi": "open ↗"}, right=("GridSim", "market", "adjusted"),
-          nowrap=("rating", "game"),
+    with_books = books_column(rows)
+    table(board_table(rows, game=game, with_books=with_books), help=BOARD_HELP, link={"open": "Kalshi ↗"},
+          labels={"sportsbooks": BOOKS_HEAD}, split=("sportsbooks",),
+          right=("GridSim", "Kalshi", "sportsbooks", "adjusted"), nowrap=("rating", "game"),
           fmt={"costs": "%.0f¢", "pays": "$%.2f", "edge": "%+.1f", "lean": "%+.1f"},
-          sign=("edge", "lean"), hide={"pays": 2, "market": 3} if game else {"pays": 3},
-          height=height if len(rows) > 16 else None)
+          sign=("edge", "lean"), hide=board_hide(game, with_books), height=height if len(rows) > 16 else None)
+
+
+# ---- Kalshi against the sportsbooks (gridsim.books, gridsim.gaps): what the pages say about it ----------------------
+# Nothing here asks the sportsbooks for anything: every number comes from files the price check saved.
+
+def clock(when, now: dt.datetime | None = None) -> str:
+    """A moment on this PC's clock, as short as it can be said: '12:01 PM' today, 'Sun 12:01 PM' within the last or
+    next six days, 'Dec 13, 12:01 PM' otherwise. '' if unreadable."""
+    try:
+        d = when if isinstance(when, dt.datetime) else dt.datetime.fromisoformat(str(when).strip().replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return ""
+    if d.tzinfo is None:
+        d = d.replace(tzinfo=dt.timezone.utc)
+    loc, today = d.astimezone(), (now or dt.datetime.now(dt.timezone.utc)).astimezone().date()
+    t = loc.strftime("%I:%M %p").lstrip("0")
+    days = abs((loc.date() - today).days)
+    return t if days == 0 else (f"{loc.strftime('%a')} {t}" if days <= 6 else f"{loc.strftime('%b')} {loc.day}, {t}")
+
+
+def age_text(minutes: float) -> str:
+    """'40 min' / '3 h' / '2 days'."""
+    if minutes < 90:
+        return f"{max(minutes, 1):.0f} min"
+    if minutes < 36 * 60:
+        return f"{minutes / 60:.0f} h"
+    return f"{minutes / 1440:.0f} days"
+
+
+def books_settings() -> dict:
+    """The `books` section of the settings, with the built-in value for anything left out."""
+    from gridsim import books
+    raw = cfg().raw.get("books")
+    return {**books.DEFAULTS, **(raw if isinstance(raw, dict) else {})}
+
+
+def books_pair_limit() -> float:
+    """Minutes the sportsbooks' lines and Kalshi's prices may be apart and still count as taken together."""
+    from gridsim import books
+    try:
+        return float(books_settings()["pair_max_gap_minutes"])
+    except (KeyError, TypeError, ValueError):
+        return float(books.DEFAULTS["pair_max_gap_minutes"])
+
+
+def books_off_text() -> str:
+    """The one line a page shows when the sportsbook comparison is not running (no key, or switched off); '' when
+    it is. Reads the settings and the .env file only."""
+    from gridsim import books
+    try:
+        if not books_settings().get("enabled", True):
+            return books.MSG_OFF
+        return "" if books.api_key(cfg()) else books.MSG_NO_KEY
+    except Exception:
+        return books.MSG_NO_KEY
+
+
+def _has_books(rows: list[dict]) -> bool:
+    return any(r.get("books_n") is not None or r.get("p_books") is not None for r in rows)
+
+
+def books_column(rows: list[dict]) -> bool:
+    """Does the board get its sportsbooks column? Yes when any row has a sportsbook number or the comparison is on;
+    with the comparison off and nothing to show, the page says so in one line instead of a column of dashes."""
+    return _has_books(rows) or not books_off_text()
+
+
+def _books_old(r: dict, limit: float) -> bool:
+    """The sportsbooks' lines of this row were taken too long before its Kalshi prices to count as taken together.
+    (The price check reads the sportsbooks first and a page reads Kalshi now, so "apart" means older; the one other
+    case, lines newer than the prices, says so in the row's own reason.)"""
+    apart = r.get("books_pair_min")
+    return apart is not None and apart > limit + 1e-9 and "newer" not in (r.get("books_why") or "")
+
+
+def books_cell(r: dict, limit: float | None = None) -> str | None:
+    """The sportsbooks' chance for a board row as the table shows it: '46%' when the edge is counted from it,
+    '46% · 3 h old' when their lines are older than the Kalshi prices next to them, '46% · not used' when it is not
+    the base for another reason (the note under the table says which), None (a dash) when there is no number."""
+    pb = r.get("p_books")
+    if pb is None:
+        return None
+    txt = f"{100 * pb:.0f}%"
+    if r.get("base") == "books":
+        return txt
+    if _books_old(r, books_pair_limit() if limit is None else limit):
+        return f"{txt} · {age_text(r['books_pair_min'])} old"
+    return f"{txt} · not used"
+
+
+def books_reasons(rows: list[dict], most: int = 4) -> str:
+    """Why the sportsbooks' number is missing or not what the edge is counted from, the most frequent reason first:
+    'reason (12 rows); other reason (3 rows)' (no count when there is one reason only). '' when nothing needs
+    saying. The same reason for different games (their own total, their own spread) is counted as one."""
+    import re
+    count: dict = {}
+    for r in rows:
+        why = r.get("books_why")
+        if not why:
+            continue
+        why = re.sub(r" total of [\d.]+$", " total", why)
+        why = re.sub(r"point spread is [\d.]+, bigger than", "point spread is bigger than", why)
+        count[why] = count.get(why, 0) + 1
+    top = sorted(count.items(), key=lambda kv: -kv[1])
+    if len(top) == 1:
+        return top[0][0]
+    parts = [f"{why} ({n} row{'s' if n != 1 else ''})" for why, n in top[:most]]
+    rest = sum(n for _, n in top[most:])
+    return "; ".join(parts + ([f"other reasons ({rest} row{'s' if rest != 1 else ''})"] if rest else []))
+
+
+def books_caption(rows: list[dict], fetched_utc=None, prices: str = "these Kalshi prices") -> str:
+    """One sentence on the sportsbooks' side of a list of board rows: how many books, when their lines were taken,
+    and whether that was together with the Kalshi prices of the rows. With nothing to show: the one line that says
+    the comparison is off, or that no lines were saved."""
+    rows = [r for r in rows if r.get("books_n") is not None or r.get("p_books") is not None]
+    if not rows:
+        return books_off_text() or ("Sportsbooks: no lines saved with these prices. GridSim reads them at set "
+                                    "times before each kickoff, together with a price check.")
+    limit = books_pair_limit()
+    when = clock(fetched_utc) if fetched_utc else ""
+    numbered = [r for r in rows if r.get("p_books") is not None]
+    if not numbered:
+        return (f"Sportsbooks{' at ' + when if when else ''}: no usable number here ("
+                + (books_reasons(rows) or "no usable line") + ").")
+    n = max(int(r.get("books_n") or 0) for r in numbered)
+    head = f"Sportsbooks: {n} book{'s' if n != 1 else ''}"
+    if any(r.get("base") == "books" for r in numbered):
+        return f"{head}{' at ' + when if when else ''}, taken with {prices}."
+    if all(_books_old(r, limit) for r in numbered):
+        return (f"{head}{' from ' + when if when else ''}, older than {prices}: shown for comparison, not used for "
+                "the edge.")
+    return (f"{head}{' at ' + when if when else ''}, shown for comparison, not used for the edge ("
+            + (books_reasons(numbered) or "not taken together") + ").")
+
+
+def books_note(rows: list[dict]) -> None:
+    """Under a board: where the sportsbooks' number is missing or not used, and why (nothing when all are used, or
+    when the caption above the board already says it for every row)."""
+    rows = [r for r in rows if r.get("books_n") is not None or r.get("p_books") is not None]
+    if not any(r.get("base") == "books" for r in rows):
+        return                               # (books_caption has said why none of them is used)
+    why = books_reasons(rows)
+    if why:
+        st.caption("Sportsbooks' number missing or not used where: " + why + ".")
+
+
+BOOKS_BASE_NOTE = (" <b>With the sportsbooks:</b> where their lines were taken together with Kalshi's prices, the "
+                   "estimate the <b>edge</b> is counted from is the sportsbooks' fair chance instead of Kalshi's own "
+                   "middle price, so an edge there says that Kalshi's cost is below the sportsbooks' number. Whether "
+                   "such gaps pay is not known yet: Signals keeps the record.")
 
 
 def blend_note() -> None:
@@ -817,6 +1011,8 @@ def blend_note() -> None:
                 "(Measured on four replayed seasons, GridSim's disagreements with the market were worth 0%; a higher "
                 "weight is a choice, not a measurement.) <b>Edge</b> = adjusted chance − cost. <b>Lean</b> = what the "
                 "edge would be if GridSim alone were right.")
+    if not books_off_text():
+        body += BOOKS_BASE_NOTE
     callout(body, tone="home")
 
 
@@ -838,9 +1034,9 @@ def longshot_note(season: int | None = None) -> None:
     callout("<b>Long shots — the arithmetic</b><ul>"
             "<li>A 30¢ contract has to win about 1 time in 3 just to break even. Most of them lose; the few that win "
             "pay for the rest, or don't.</li>"
-            "<li>The <b>market</b> column is the best estimate of how often each one wins. Where GridSim's number is "
-            "higher, that is GridSim's lean — and on long shots a model that knows less than the market leans too "
-            "high more often than not, which is why the adjusted number does not follow it.</li>"
+            "<li>The <b>Kalshi</b> column is the market's own estimate of how often each one wins. Where GridSim's "
+            "number is higher, that is GridSim's lean — and on long shots a model that knows less than the market "
+            "leans too high more often than not, which is why the adjusted number does not follow it.</li>"
             f"<li>{hr.esc(line)}</li></ul>", tone="warn")
 
 
@@ -888,7 +1084,8 @@ def _cell(v, f) -> tuple[str, bool]:
 
 def table_html(data, fmt: dict | None = None, labels: dict | None = None, help: dict | None = None,
                link: dict | None = None, hide: dict | None = None, center: tuple = (), sign: tuple = (),
-               right: tuple = (), nowrap: tuple = (), height: int | None = None, cols: list[str] | None = None) -> str:
+               right: tuple = (), nowrap: tuple = (), height: int | None = None, cols: list[str] | None = None,
+               split: tuple = ()) -> str:
     """A table that always fits the page: text wraps inside its cell, numbers stay on one line, nothing scrolls
     sideways. data: list of dicts (or a polars DataFrame).
       fmt     {column: printf format or function}        labels  {column: shorter heading}
@@ -899,7 +1096,9 @@ def table_html(data, fmt: dict | None = None, labels: dict | None = None, help: 
       center  columns centred (icons);  right  text columns set like numbers;  nowrap  short text columns that
       stay on one line (a rating, a matchup);  sign  columns coloured by sign
       (positive green);  height  max px, then it
-      scrolls up and down under its heading;  cols  which columns, in which order (default: all, as they come)."""
+      scrolls up and down under its heading;  cols  which columns, in which order (default: all, as they come);
+      split  number columns whose heading may break onto two lines in a narrow table (at a space, or at a soft
+      hyphen in its label) instead of making the column wider than its numbers."""
     if hasattr(data, "to_dicts"):
         data = data.to_dicts()
     data = list(data or [])
@@ -916,8 +1115,8 @@ def table_html(data, fmt: dict | None = None, labels: dict | None = None, help: 
         w = (f" w{hide[c]}" if c in hide else "") + (" k" if c in nowrap else "")
         return f' class="{k}{w}{extra}"'
 
-    head = "".join(f"<th{cls(c)}" + (f' title="{e(help[c])}"' if c in help else "") + f">{e(labels.get(c, c))}</th>"
-                   for c in names)
+    head = "".join(f"<th{cls(c, ' b' if c in split else '')}" + (f' title="{e(help[c])}"' if c in help else "")
+                   + f">{e(labels.get(c, c))}</th>" for c in names)
     body = []
     for r in data:
         tds = []

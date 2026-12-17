@@ -20,8 +20,9 @@ s = common.settings()
 cfg = common.cfg()
 
 st.html('<div class="gs"><h1>Signals <span class="readonly">READ-ONLY</span></h1><p class="sub">Open Kalshi NFL '
-        "markets vs the latest sims, after fees, with liquidity and trust checks. gridsim <b>never places orders</b> "
-        "and never uses exchange account keys — it only reads public prices and tells you.</p></div>")
+        "markets vs the latest sims and the sportsbooks' lines, after fees, with liquidity and trust checks. gridsim "
+        "<b>never places orders</b> and never uses exchange account keys — it only reads public prices and tells "
+        "you.</p></div>")
 
 sig_dir = cfg.resolve_path("signals")
 ledger_p, graded_p = sig_dir / "ledger.csv", sig_dir / "graded.csv"
@@ -40,8 +41,10 @@ if go:
         log = st.empty()
         try:
             with common.capture_output(log, keep_lines=8):
+                # manual=True: a person asked, so the sportsbooks may be read outside the planned times (the price
+                # check itself decides, inside the month's free lookups; this page never asks them anything)
                 sigs = scanner.scan(cfg, s["season"], s["week"], notify_on=False, sims=s["sims"], verbose=True,
-                                    progress=lambda f, t: bar.progress(min(max(f, 0.0), 1.0), text=t))
+                                    progress=lambda f, t: bar.progress(min(max(f, 0.0), 1.0), text=t), manual=True)
             ss["signals_scan"] = {"ts": dt.datetime.now().strftime("%Y-%m-%d %H:%M"), "signals": sigs}
             strong = sum(x["confidence"] == "strong" for x in sigs)
             mod = sum(x["confidence"] == "moderate" for x in sigs)
@@ -73,11 +76,11 @@ def _rows(sigs: list[dict]) -> list[dict]:
                     "edge": round(100 * float(x["edge"]), 1) if x.get("edge") not in (None, "") else None,
                     "price": round(100 * float(x["price"])) if x.get("price") not in (None, "") else None,
                     "depth": round(float(x["depth_dollars"])) if x.get("depth_dollars") not in (None, "") else None,
-                    "why": x.get("reason"), "Kalshi": _link(x)})
+                    "why": x.get("reason"), "open": _link(x)})
     return out
 
 
-ALERT = dict(fmt={"edge": "%+.1f", "price": "%.0f¢", "depth": "$%.0f"}, link={"Kalshi": "open ↗"}, sign=("edge",),
+ALERT = dict(fmt={"edge": "%+.1f", "price": "%.0f¢", "depth": "$%.0f"}, link={"open": "Kalshi ↗"}, sign=("edge",),
              nowrap=("level", "game"),
              hide={"depth": 2, "side": 3},
              labels={"edge": "lean"},
@@ -114,6 +117,9 @@ else:
         when = "the last price check"
     st.caption(f"Kalshi's prices as of {when}, against the sims the scheduled price check uses. Every side of every "
                "contract is listed, not only the best one, so cheap long-shot sides are here too.")
+    bk_line = common.books_caption(all_rows, wb.get("books_utc"))
+    if bk_line != common.books_off_text():       # (when it is off, the section further down says so, once)
+        st.caption(bk_line)
     f1, f2, f3, f4 = st.columns([4, 2, 2, 2], vertical_alignment="bottom")
     with f1:
         band = common.price_filter()
@@ -140,6 +146,7 @@ else:
     st.caption(f"{len(shown)} of {len(all_rows)} sides match.")
     if shown:
         common.board(shown, game=True)
+        common.books_note(shown)
     common.blend_note()
     if band == "under50":
         common.longshot_note(s["season"])
@@ -171,6 +178,168 @@ with st.expander("The alert list: what the last price check flagged", expanded=F
                    f"without a positive record yet (≥ {cfg.scanner['trust_min_graded']} graded games with positive CLV).")
         if watch:
             common.table(_rows(watch), height=460, **ALERT)
+
+# ---- Kalshi against the sportsbooks: the last comparison's gaps and how such gaps have done ---------------
+# (read from what the price check saved: signals/gaps.csv, gaps_graded.csv, the lookup notes; nothing is asked here)
+FEW_GAMES = 30          # under this many graded games an average says nothing yet
+GAP_LEVEL = {"flag": "Over the threshold, could be bought (🟡 🟢)", "thin": "Over the threshold, thin market (🟠)",
+             "near": "Under the threshold (▫️)"}
+GAP_SHORT = {"flag": "🟡 🟢 over the threshold", "thin": "🟠 over it, thin market", "near": "▫️ under the threshold"}
+GAP_HELP = {
+    "rating": "🟡 Unproven: the gap reached its threshold and enough was offered at that price. 🟢 Signal: the same, "
+              "once the record below has earned trust. 🟠 Catch: reached it, but in a thin market. ▫️ Small: under "
+              "the threshold.",
+    "you buy": "What has to happen for the contract to pay $1.",
+    "cost then": "Kalshi's price plus its fee at the comparison.",
+    "cost now": "The same at the last price check. A dash: no price saved for it any more.",
+    "Kalshi": "Kalshi's own chance then: the middle of its buy and sell price.",
+    "sportsbooks": "The sportsbooks' fair chance then: their lines with their margin taken out.",
+    "gap": "The sportsbooks' chance minus the cost, in points.",
+    "catch": "Why to be careful with this row.",
+    "open": "Opens this game's page on Kalshi in the browser. GridSim itself only reads prices.",
+}
+GAP_REC_HELP = {
+    "games": "Finished games with at least one such gap. The many lines of one game are nearly one bet, so the "
+             "averages here count each game once.",
+    "contracts": "Contracts and sides, each counted once: the first time its gap was seen.",
+    "won %": "How many of them won.", "needed %": "How many had to win to break even (the average cost).",
+    "moved": "How far Kalshi's price moved toward the sportsbooks' number between the gap and kickoff, in cents per "
+             "contract: Kalshi's last middle price before kickoff minus the price paid. Negative: it moved away.",
+    "±": "The margin of error of that average (about two standard errors across games).",
+    "after fee": "The same with Kalshi's fee taken off.",
+    "vs books' close": "The sportsbooks' own last number before kickoff minus the cost, in cents: was the gap still "
+                       "there by their closing line?",
+    "P&L (units)": "Profit or loss if 1 unit had been put on every one of them, after fees.",
+    "reading": "What the movement says so far.",
+}
+
+
+def _cents(x) -> float | None:
+    return None if x is None else 100 * float(x)
+
+
+def _gap_table(rows: list[dict], now_cost: dict, trust: dict) -> list[dict]:
+    """The last comparison's gap rows (gaps.last_comparison) as table rows, rated in the board's own words."""
+    out = []
+    for r in rows:
+        level, mt, thr = r.get("level"), r.get("market"), r.get("threshold")
+        notes = [r["why"]] if r.get("why") else []
+        if level == "flag":
+            rating = "signal" if (trust.get(mt) or {}).get("trusted") else "unproven"
+            if rating == "unproven":
+                notes.append(f"no record yet on sportsbook gaps in {scanner.MARKET_WORD.get(mt, mt)} contracts")
+        elif level == "thin":
+            rating = "catch"
+        else:
+            rating = "small"
+            notes.append("under the threshold" if thr is None
+                         else f"under its threshold of {100 * float(thr):.1f} points")
+        pct = lambda p: None if p is None else f"{100 * float(p):.0f}%"
+        out.append({"rating": common.RATING_LABEL[rating], "game": r.get("matchup"),
+                    "you buy": r.get("what") or r.get("label"), "cost then": _cents(r.get("cost")),
+                    "cost now": _cents(now_cost.get((r.get("ticker"), r.get("side")))),
+                    "Kalshi": pct(r.get("p_kalshi")), "sportsbooks": pct(r.get("p_books")), "gap": _cents(r.get("gap")),
+                    "catch": "; ".join(notes), "open": r.get("url") or kalshi_url(None, r.get("ticker"))})
+    return out
+
+
+def _moved(row: dict) -> str:
+    """What a record row's price movement says, in a few words."""
+    clv, se = row.get("avg CLV"), row.get("avg CLV ±")
+    if row["games"] < FEW_GAMES:
+        return "too few to say"
+    if clv is None:
+        return "no closing prices saved"
+    if se is None or abs(clv) <= 1.96 * se:
+        return "no clear move"
+    return "toward the sportsbooks" if clv > 0 else "away from the sportsbooks"
+
+
+st.markdown("#### Kalshi against the sportsbooks")
+st.caption("A second, outside price for every Kalshi contract, from about ten sportsbooks. Where Kalshi costs less "
+           "than the sportsbooks' number there is a **gap**. A gap is a fact about two prices at one moment; whether "
+           "such gaps pay is not known in advance, so GridSim writes every one down and grades it after the game.")
+try:
+    from gridsim import books as sportsbooks, gaps
+    bset = common.books_settings()
+    off = common.books_off_text()
+    if off:
+        st.info(off)
+    else:
+        st.caption(sportsbooks.status(cfg).get("message") or "")
+    last = gaps.last_comparison(cfg)
+    gap_trust = gaps.trust_table(cfg)
+    min_gap = 100 * float(bset["min_gap"])
+    if last.get("ts_utc"):
+        n_games = last.get("games")
+        st.markdown("##### The last comparison")
+        head = (f"Both were read together at {common.clock(last['ts_utc'])}"
+                + (f" ({n_games} game{'s' if n_games != 1 else ''} compared)" if n_games else "") + ". ")
+        if last["rows"]:
+            now_cost = {(r.get("ticker"), r.get("side")): r["cost"] for r in all_rows}
+            st.caption(head + f"{len(last['rows'])} side{'s' if len(last['rows']) != 1 else ''} cost at least "
+                       f"{min_gap:.0f} points less than the sportsbooks' number. A gap reaches its **threshold** at "
+                       f"{min_gap:.0f} points plus an allowance for the method's own error and for how far the "
+                       "sportsbooks disagree with each other. **Cost now** is from the last price check.")
+            common.table(_gap_table(last["rows"], now_cost, gap_trust), help=GAP_HELP, link={"open": "Kalshi ↗"},
+                         fmt={"cost then": "%.0f¢", "cost now": "%.0f¢", "gap": "%+.1f"}, sign=("gap",),
+                         labels={"sportsbooks": common.BOOKS_HEAD}, split=("sportsbooks", "cost then", "cost now"),
+                         right=("Kalshi", "sportsbooks"), nowrap=("rating", "game"), hide={"cost now": 2, "Kalshi": 3},
+                         height=460 if len(last["rows"]) > 12 else None)
+        else:
+            st.caption(head + f"No side cost at least {min_gap:.0f} points less than the sportsbooks' number.")
+    elif not off:
+        st.caption("No comparison yet. GridSim compares the two when a price check reads the sportsbooks' lines and "
+                   "Kalshi's prices together, which it does at set times before each kickoff.")
+    rec = gaps.gap_record(cfg, s["season"])
+    if rec:
+        st.markdown("##### How such gaps have done")
+        lines = []
+        for lv in gaps.LEVELS:
+            r = next((x for x in rec if x["level"] == lv and x["market"] == "all"), None)
+            if r is None:
+                continue
+            g, clv, se = r["games"], r.get("avg CLV"), r.get("avg CLV ±")
+            if g < FEW_GAMES:
+                lines.append(f"- {GAP_LEVEL[lv]}: {g} game{'s' if g != 1 else ''} so far: too few to say.")
+            elif clv is None:
+                lines.append(f"- {GAP_LEVEL[lv]}: {g} games, but no closing prices were saved for them.")
+            else:
+                moe = None if se is None else 196 * se
+                lines.append(f"- {GAP_LEVEL[lv]}: in {g} games Kalshi's price moved {abs(100 * clv):.1f}¢ "
+                             f"{'toward' if clv >= 0 else 'away from'} the sportsbooks' number by kickoff"
+                             + (f" (±{moe:.1f})" if moe is not None else "") + "."
+                             + (" That is inside its margin of error: no clear move either way."
+                                if moe is not None and abs(100 * clv) <= moe else ""))
+        if lines:
+            st.markdown("\n".join(lines))
+        common.table([{"gaps": GAP_SHORT.get(r["level"], r["level"]),
+                       "type": "All types" if r["market"] == "all" else common.MARKET_LABEL.get(r["market"], r["market"]),
+                       "games": r["games"], "contracts": r["contracts"], "won %": r["won %"], "needed %": r["needed %"],
+                       "moved": _cents(r.get("avg CLV")),
+                       "±": None if r.get("avg CLV ±") is None else 196 * r["avg CLV ±"],
+                       "after fee": _cents(r.get("CLV after fee")),
+                       "vs books' close": _cents(r.get("vs sportsbooks' close")),
+                       "P&L (units)": r["P&L (units)"], "reading": _moved(r)} for r in rec],
+                     fmt={"won %": "%.0f", "needed %": "%.0f", "moved": "%+.1f¢", "±": "%.1f", "after fee": "%+.1f¢",
+                          "vs books' close": "%+.1f¢", "P&L (units)": "%+.2f"},
+                     sign=("moved", "after fee", "vs books' close", "P&L (units)"), help=GAP_REC_HELP,
+                     split=("won %", "needed %", "after fee", "vs books' close", "P&L (units)"),
+                     hide={"needed %": 2, "±": 2, "vs books' close": 2, "contracts": 3, "P&L (units)": 3})
+        proven = ", ".join(f"{common.MARKET_LABEL[k].lower()} {gap_trust[k]['n']}" for k in common.MARKET_LABEL
+                           if k in gap_trust)
+        st.caption("**Moved** compares the price paid (Kalshi's buy price) with the middle of Kalshi's buy and sell "
+                   "price at kickoff, so with no movement at all it comes out a little below zero. Each contract "
+                   "counts once, the first time its gap was seen; a game counts once. An edge that stands on the "
+                   f"sportsbooks' number is rated 🟢 only after {cfg.scanner['trust_min_graded']} graded games of "
+                   "that type whose over-the-threshold gaps moved Kalshi's way after the fee, without losing money"
+                   + (f" (graded games so far: {proven})." if proven else "."))
+    elif last.get("ts_utc"):
+        st.caption("No graded gaps yet. A gap is graded after its game: did it win, and did Kalshi's price move "
+                   "toward the sportsbooks' number by kickoff? Under "
+                   f"{FEW_GAMES} graded games the answer will read: too few to say.")
+except Exception as e:
+    st.caption(f"(the sportsbook comparison could not be shown: {type(e).__name__}: {e})")
 
 # ---- record --------------------------------------------------------------------------------------------
 REC_HELP = {"avg CLV": "Closing-line value: how far Kalshi's price moved toward GridSim's side by kickoff, in dollars "

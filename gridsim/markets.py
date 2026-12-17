@@ -39,6 +39,7 @@ class Kalshi:
         self.cfg = k
         self._series = None
         self._events: dict = {}
+        self._events_utc: dict = {}                   # (series, status) -> when its prices were read
 
     def get(self, path: str, **params) -> dict:
         q = urllib.parse.urlencode({k: v for k, v in params.items() if v is not None})
@@ -78,15 +79,31 @@ class Kalshi:
     def events(self, series: str, status: str = "open") -> list[dict]:
         if (series, status) in self._events:          # one price check asks for the same series for every game
             return self._events[(series, status)]
-        out, cursor = [], None
+        out, cursor, read = [], None, None
         for _ in range(10):
             d = self.get("/events", series_ticker=series, status=status, limit=200, with_nested_markets="true", cursor=cursor)
+            read = read or dt.datetime.now(dt.timezone.utc)   # the prices are as old as the first page of the answer
             out += d.get("events", [])
             cursor = d.get("cursor")
             if not cursor or not d.get("events"):
                 break
         self._events[(series, status)] = out
+        self._events_utc[(series, status)] = read
         return out
+
+    def read_utc(self, series: str, status: str = "open") -> dt.datetime | None:
+        """When this client read a series' prices (None: not read yet). One client keeps a series for its whole life
+        (one price check), so the time a game is looked at says nothing about how old its prices are."""
+        return self._events_utc.get((series, status))
+
+    def prefetch(self) -> dt.datetime | None:
+        """Read every NFL game series now, so all games of a price check carry prices of the same moment. Returns the
+        oldest read time."""
+        times = []
+        for ser in self.nfl_series().values():
+            self.events(ser)
+            times.append(self.read_utc(ser))
+        return min((t for t in times if t), default=None)
 
     def candlesticks(self, series: str, ticker: str, start_ts: int, end_ts: int, period_minutes: int = 60) -> list[dict]:
         """Historical prices of one market (public, works for settled markets too)."""
@@ -157,12 +174,19 @@ def kalshi_url(event_ticker: str | None, market_ticker: str | None = None) -> st
 
 
 def game_markets(k: Kalshi, game: dict) -> dict:
-    """All open Kalshi game-level markets for one schedule game (moneyline, spread, total)."""
+    """All open Kalshi game-level markets for one schedule game (moneyline, spread, total).
+
+    "fetched_utc" is when this game was looked up; "quotes_utc" is when the prices themselves were read from Kalshi
+    (the oldest of the series: the client reads each series once and keeps it), which is what a price from
+    somewhere else has to be compared with."""
     home, away, day = game["home_team"], game["away_team"], game.get("gameday")
     out = {"moneyline": {}, "spread": [], "total": [], "fetched_utc": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
     series = k.nfl_series()
+    read = []
     for kind, ser in series.items():
-        for ev in k.events(ser):
+        evs = k.events(ser)
+        read.append(k.read_utc(ser) if hasattr(k, "read_utc") else None)
+        for ev in evs:
             a, h = parse_event_teams(ev)
             if {a, h} != {home, away}:
                 continue
@@ -182,6 +206,7 @@ def game_markets(k: Kalshi, game: dict) -> dict:
                     out["total"].append({**q, "line": q["strike"]})
     out["spread"].sort(key=lambda r: (r["team"], r["line"]))
     out["total"].sort(key=lambda r: r["line"])
+    out["quotes_utc"] = min(read).isoformat(timespec="seconds") if read and all(read) else out["fetched_utc"]
     return out
 
 
@@ -192,32 +217,42 @@ def fee(price: float, cfg, contracts: int = 1, maker: bool = False) -> float:
     return math.ceil(raw * 100 - 1e-9) / 100.0
 
 
-def sim_probs(summary: dict, mk: dict) -> list[dict]:
-    """Every Kalshi contract for the game with the sim probability of YES and the edge of buying YES or NO."""
-    from .api import cover_from_hist
-    H = summary["matchup"]["home"]
-    n = summary["n_sims"]
+def contract_rows(mk: dict, home: str, away: str) -> list[dict]:
+    """Every Kalshi contract of one game (a game_markets dict) as a row: the quote plus "market" (moneyline | spread |
+    total), "label" (the YES statement), and for who-wins and spread contracts "team" (the YES team) and "other".
+    No simulation is needed for this half; sim_probs adds the sim's chance."""
     out = []
+    for team, q in (mk.get("moneyline") or {}).items():
+        out.append({"market": "moneyline", "label": f"{team} wins", **q, "team": team,
+                    "other": away if team == home else home})
+    for q in mk.get("spread") or []:
+        out.append({"market": "spread", "label": f"{q['team']} wins by {q['line']}+", **q,
+                    "other": away if q["team"] == home else home})
+    for q in mk.get("total") or []:
+        out.append({"market": "total", "label": f"over {q['line']}", **q})
+    return out
+
+
+def sim_probs(summary: dict, mk: dict) -> list[dict]:
+    """Every Kalshi contract for the game (contract_rows) with the sim probability of YES and its margin of error."""
+    from .api import cover_from_hist
+    from .report import moe
+    H, A = summary["matchup"]["home"], summary["matchup"]["away"]
+    n = summary["n_sims"]
     p_home = summary["win"]["home"]["p"]
     p_away = summary["win"]["away"]["p"]
-    A = summary["matchup"]["away"]
-    for team, q in mk.get("moneyline", {}).items():
-        p = p_home if team == H else p_away
-        out.append({"market": "moneyline", "label": f"{team} wins", "p_yes": p, **q, "team": team,
-                    "other": A if team == H else H})
-    for q in mk.get("spread", []):
-        # "TEAM wins by over X": home perspective spread line for cover_from_hist is -X for home, +X... for away
-        line = -q["line"] if q["team"] == H else q["line"]
-        c = cover_from_hist(summary["hist"]["margin"], line, "spread")
-        p = c["hit"] if q["team"] == H else c["miss"]
-        out.append({"market": "spread", "label": f"{q['team']} wins by {q['line']}+", "p_yes": p, **q,
-                    "other": A if q["team"] == H else H})
-    for q in mk.get("total", []):
-        c = cover_from_hist(summary["hist"]["total"], q["line"], "total")
-        out.append({"market": "total", "label": f"over {q['line']}", "p_yes": c["hit"], **q})
-    from .report import moe
-    for r in out:
-        r["moe"] = moe(r["p_yes"], n)
+    out = []
+    for r in contract_rows(mk, H, A):
+        if r["market"] == "moneyline":
+            p = p_home if r["team"] == H else p_away
+        elif r["market"] == "spread":
+            # "TEAM wins by over X": home perspective spread line for cover_from_hist is -X for home, +X... for away
+            line = -r["line"] if r["team"] == H else r["line"]
+            c = cover_from_hist(summary["hist"]["margin"], line, "spread")
+            p = c["hit"] if r["team"] == H else c["miss"]
+        else:
+            p = cover_from_hist(summary["hist"]["total"], r["line"], "total")["hit"]
+        out.append({"market": r["market"], "label": r["label"], "p_yes": p, **r, "moe": moe(p, n)})
     return out
 
 
@@ -259,25 +294,84 @@ def blend_weight(cfg) -> float:
         return 0.0
 
 
-def both_sides(rows: list[dict], cfg) -> list[dict]:
+def _utc(x) -> dt.datetime | None:
+    if isinstance(x, dt.datetime):
+        return x if x.tzinfo else x.replace(tzinfo=dt.timezone.utc)
+    try:
+        d = dt.datetime.fromisoformat(str(x).strip().replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return d if d.tzinfo else d.replace(tzinfo=dt.timezone.utc)
+
+
+def _ago(minutes: float) -> str:
+    return f"{minutes:.0f} minutes" if minutes < 90 else f"{minutes / 60:.0f} hours"
+
+
+def books_pair(cfg, books: dict | None, quotes_utc=None, now=None) -> dict:
+    """Were the sportsbooks' lines and Kalshi's prices taken together? {"ok", "why", "apart_min", "age_min"}.
+
+    ok needs the two reads at most books.pair_max_gap_minutes apart and a game that has not started (a sportsbook
+    line from this morning against a Kalshi price from just now is the classic false edge). apart_min: minutes
+    between the two reads; age_min: how old the sportsbooks' lines are now."""
+    from .books import _bc
+    out = {"ok": False, "why": "", "apart_min": None, "age_min": None}
+    if not books:
+        return out
+    now = _utc(now) or dt.datetime.now(dt.timezone.utc)
+    fetched, quoted, ko = _utc(books.get("fetched_utc")), _utc(quotes_utc), _utc(books.get("kickoff_utc"))
+    if fetched is None:
+        return {**out, "why": "it is not known when the sportsbook lines were taken"}
+    out["age_min"] = max((now - fetched).total_seconds() / 60.0, 0.0)
+    if quoted is None:
+        return {**out, "why": "it is not known when Kalshi's prices were taken"}
+    out["apart_min"] = abs((quoted - fetched).total_seconds()) / 60.0
+    if ko is not None and (now >= ko or quoted >= ko):
+        return {**out, "why": "the game has started"}
+    if out["apart_min"] > float(_bc(cfg)["pair_max_gap_minutes"]) + 1e-9:
+        older = "older" if fetched < quoted else "newer"
+        return {**out, "why": f"the sportsbook lines are {_ago(out['apart_min'])} {older} than these Kalshi prices"}
+    return {**out, "ok": True}
+
+
+def both_sides(rows: list[dict], cfg, books: dict | None = None, quotes_utc=None, now=None) -> list[dict]:
     """Every side you could buy of every contract (sim_probs rows): buying YES pays the yes ask, buying NO the no
     ask. `edges` keeps only the better side of a contract; this keeps both, so the cheap side (the long shot) is
     always listed. Per side:
 
       cost      price + fee;  pays = what $1 returns if it wins
-      p_side    the sim's chance (GridSim alone)
+      p_side    the sim's chance (GridSim alone); None for contract_rows rows, which carry no simulation
       p_market  the market's own chance for this side: the middle of its bid and ask (the ask when there is no bid)
-      p_adj     the adjusted chance: p_market + market_blend.weight x (p_side - p_market)
+      p_books   the sportsbooks' fair chance for this side (books.fair_yes), or None
+      base      "books" when the sportsbooks' number is the outside estimate, else "kalshi" (Kalshi's own p_market)
+      p_adj     the adjusted chance: p_base + market_blend.weight x (p_side - p_base)
       lean      p_side - cost: what the edge would be if GridSim alone were right
       edge      p_adj - cost: the edge after adjusting for how much GridSim's disagreements have been worth
-    """
+      gap       p_books - cost (also when the number is too old to be the base: then it is for comparison only)
+      books_err, books_disp   the allowance for the sportsbook model's own error / for the books' disagreement
+      books_n, books_age_min, books_pair_min   books behind the number, its age now, minutes between the two reads
+      books_why  why the sportsbooks' number is not the base ("" when it is, or when there is no sportsbook data)
+
+    `books` is the game's sportsbook consensus (mk["books"]) and `quotes_utc` when Kalshi's prices were read
+    (mk["quotes_utc"]). The sportsbooks' number is the base ONLY for a usable pair: a two-sided Kalshi quote, the two
+    reads at most books.pair_max_gap_minutes apart, enough fresh books whose who-wins and spread prices fit together,
+    a strike in the range the ladder model was checked on, and a game that has not started. Without `books` every
+    number is exactly what it was before sportsbooks were compared."""
     w = blend_weight(cfg)
+    pair = fair_yes = None
+    if books:
+        from .books import fair_yes
+        pair = books_pair(cfg, books, quotes_utc, now)
     out = []
     for r in rows:
         mid = r.get("mid")
-        if r.get("yes_bid") is None or r.get("yes_ask") is None:
+        two_sided = r.get("yes_bid") is not None and r.get("yes_ask") is not None
+        if not two_sided:
             mid = None                       # (a last-trade price is not a current market opinion)
-        for side, price, p in (("YES", r.get("yes_ask"), r["p_yes"]), ("NO", r.get("no_ask"), 1 - r["p_yes"])):
+        fy = fair_yes(r, books, cfg=cfg) if books else None
+        p_yes = r.get("p_yes")
+        for side, price in (("YES", r.get("yes_ask")), ("NO", r.get("no_ask"))):
+            p = None if p_yes is None else (p_yes if side == "YES" else 1 - p_yes)
             if price is None or price <= 0 or price >= 1:
                 continue
             f = fee(price, cfg)
@@ -286,16 +380,31 @@ def both_sides(rows: list[dict], cfg) -> list[dict]:
                 continue
             pm = price if mid is None else (mid if side == "YES" else 1 - mid)
             pm = min(max(pm, 0.0), price)    # never above what you would pay: the ask is the top of the market's range
-            adj = pm + w * (p - pm)
+            bk = {"p_books": None, "base": "kalshi", "gap": None, "books_err": None, "books_disp": None, "books_n": None,
+                  "books_age_min": None, "books_pair_min": None, "books_why": ""}
+            base = pm
+            if fy is not None:
+                bk.update(books_n=fy["n"], books_age_min=pair["age_min"], books_pair_min=pair["apart_min"])
+                if fy["p"] is None:
+                    bk["books_why"] = fy["why"]
+                else:
+                    pb = fy["p"] if side == "YES" else 1 - fy["p"]
+                    bk.update(p_books=pb, gap=pb - cost, books_err=fy["err"], books_disp=fy["disp"])
+                    bk["books_why"] = (fy["why"] if not fy["ok"] else pair["why"] if not pair["ok"] else
+                                       "" if two_sided else "Kalshi shows no buyer's price for this contract")
+                    if not bk["books_why"]:
+                        bk["base"], base = "books", pb
+            adj = base if p is None else base + w * (p - base)
             e = adj - cost
             out.append({**r, "side": side, "what": side_text(r, side), "price": price, "fee": f, "cost": cost,
-                        "p_side": p, "p_market": pm, "p_adj": adj, "lean": p - cost, "edge": e,
-                        "ev_per_dollar": e / cost, "pays": 1.0 / cost})
+                        "p_side": p, "p_market": pm, "p_adj": adj, "lean": None if p is None else p - cost, "edge": e,
+                        "ev_per_dollar": e / cost, "pays": 1.0 / cost, **bk})
     return out
 
 
 # --------------------------------------------------------------------------------------
-# Optional sportsbooks via The Odds API (free tier; key ODDS_API_KEY in .env, never committed). Read-only.
+# Sportsbook names and odds arithmetic. The sportsbooks themselves are read by gridsim/books.py (budgeted, from the
+# price check only): nothing in this module asks The Odds API for anything.
 # --------------------------------------------------------------------------------------
 ODDS_NAMES = {
     "Arizona Cardinals": "ARI", "Atlanta Falcons": "ATL", "Baltimore Ravens": "BAL", "Buffalo Bills": "BUF",
@@ -317,34 +426,3 @@ def devig_two_way(p_a: float, p_b: float) -> tuple[float, float]:
 
 def american_to_prob(odds: float) -> float:
     return 100.0 / (odds + 100.0) if odds > 0 else -odds / (-odds + 100.0)
-
-
-def sportsbook_odds(cfg, game: dict) -> dict | None:
-    """Consensus (median across books) de-vigged moneyline + spread/total lines for one game, or None."""
-    from .notify import load_env
-    key = load_env().get("ODDS_API_KEY")
-    if not key:
-        return None
-    url = ("https://api.the-odds-api.com/v4/sports/americanfootball_nfl/odds?regions=us&markets=h2h,spreads,totals"
-           f"&oddsFormat=american&apiKey={urllib.parse.quote(key)}")
-    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "gridsim (read-only)"}), timeout=15) as r:
-        data = json.loads(r.read())
-    import statistics as stats
-    for ev in data:
-        h, a = ODDS_NAMES.get(ev.get("home_team")), ODDS_NAMES.get(ev.get("away_team"))
-        if (h, a) != (game["home_team"], game["away_team"]):
-            continue
-        ph, spreads, totals = [], [], []
-        for bk in ev.get("bookmakers", []):
-            for mk in bk.get("markets", []):
-                oc = {o["name"]: o for o in mk.get("outcomes", [])}
-                if mk["key"] == "h2h" and ev["home_team"] in oc and ev["away_team"] in oc:
-                    ph.append(devig_two_way(american_to_prob(oc[ev["home_team"]]["price"]),
-                                            american_to_prob(oc[ev["away_team"]]["price"]))[0])
-                elif mk["key"] == "spreads" and ev["home_team"] in oc:
-                    spreads.append(float(oc[ev["home_team"]]["point"]))
-                elif mk["key"] == "totals" and "Over" in oc:
-                    totals.append(float(oc["Over"]["point"]))
-        return {"books": len(ev.get("bookmakers", [])), "home_win_fair": stats.median(ph) if ph else None,
-                "spread_home": stats.median(spreads) if spreads else None, "total": stats.median(totals) if totals else None}
-    return None

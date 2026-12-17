@@ -225,6 +225,38 @@ market_blend:
   # with the closing line has not predicted results, so the measured weight is 0. Never changes a simulation.
   weight: 0.0
 
+# Kalshi against the sportsbooks: GridSim asks The Odds API (free plan) for the main lines of about
+# ten sportsbooks a few times a day, works out their fair chance for every Kalshi contract and shows the difference.
+# Read-only, and only as part of a price check: opening a page never uses a lookup. Never changes a simulation.
+# The key itself is not kept here: enter it under Settings -> Sportsbooks.
+books:
+  enabled: true                # off: no lookups, and no sportsbook numbers are shown
+  key_env: ODDS_API_KEY        # name of the key in .env / the environment (the key is never stored in this file)
+  # The sportsbooks asked for. Up to 10 cost 3 credits a look; 11 to 20 would cost 6.
+  bookmakers: [draftkings, fanduel, betmgm, betrivers, bovada, betonlineag, lowvig, betus, mybookieag, pinnacle]
+  monthly_credits: 500         # used only when the API's own counters are not known
+  reserve_credits: 30          # credits always left unplanned (for "Scan now" and surprises)
+  # Hours before each kickoff at which GridSim looks, per plan level. It drops from full to lean to closing by itself
+  # when the month's credits would not cover the games still to come.
+  marks_hours: {full: [24, 6, 2, 0.75], lean: [6, 0.75], closing: [0.75]}
+  manual_min_gap_minutes: 15   # "Scan now" asks the sportsbooks again at most this often
+  min_books: 5                 # fewer sportsbooks with a fresh line than this: no number for that game
+  max_market_age_minutes: 10   # a sportsbook's line older than this when fetched is left out (it may be suspended)
+  pair_max_gap_minutes: 15     # the sportsbooks' number counts for the edge only if taken this close to Kalshi's prices
+  display_max_age_hours: 24    # older sportsbook numbers are not shown at all
+  # who-wins and spread prices that disagree by more than this (beyond the 2-3 cents by which two ways of reading a
+  # heavy favourite's who-wins price differ) are treated as broken data
+  ml_spread_check: 0.03
+  spread_range_points: 10.5    # "wins by" contracts further than this from the sportsbooks' spread are shown, not used
+  max_main_spread: 10.5        # games with a bigger point spread than this: "wins by" contracts are shown, not used
+  total_range_points: 9.5      # total-points contracts further than this from the sportsbooks' total: shown, not used
+  # An edge needs min_gap plus the allowance for the model's error and for how far the sportsbooks disagree.
+  min_gap: 0.02                # smallest difference after fees (2 cents) that is recorded as a gap
+  strong_gap: 0.04             # a difference this big after fees (4 cents), plus the same allowances, is called strong
+  # The model's own error allowance per kind of contract; a gap must clear it on top of min_gap.
+  model_error: {moneyline: 0.01, spread: 0.02, total: 0.02}
+  timeout: 10                  # seconds to wait for The Odds API
+
 display:
   # How the app shows things; never changes a prediction. The pages remember your last choice here.
   price_filter: all            # Kalshi contracts shown by default: all | under50 (long shots: bigger payouts) | over50

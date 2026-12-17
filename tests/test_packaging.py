@@ -113,6 +113,25 @@ def test_the_runtime_check_starts_its_windowless_children_the_way_windows_starts
     assert 'txt.startswith("[2.0, 3.0] ")' in code           # the result decides, not what the streams were
 
 
+def test_the_runtime_check_runs_the_sportsbook_arithmetic_and_never_asks_the_odds_api(monkeypatch, tmp_path):
+    # On the Windows build machine the installed program checks its sportsbook arithmetic (ladder table, de-vig, a
+    # built-in sample). It must not ask The Odds API anything (no key there, and a real one would spend lookups),
+    # nor read or write .env.
+    import urllib.request
+
+    from gridsim import books, notify
+    code = _text(PKG / "smoke_runtime.py")
+    assert "books.self_check()" in code and "the-odds-api" not in code and "ODDS_API_KEY" not in code
+    assert "check_key" not in code and "refresh(" not in code and ".env\"" not in code and "load_env" not in code
+    monkeypatch.setenv("GRIDSIM_DATA", str(tmp_path))
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: pytest.fail("the self-check used the network"))
+    monkeypatch.setattr(books, "_http_get", lambda *a, **k: pytest.fail("the self-check asked The Odds API"))
+    monkeypatch.setattr(notify, "load_env", lambda: pytest.fail("the self-check read .env"))
+    res = books.self_check()
+    assert res["ok"] and not res["failed"] and len(res["checks"]) >= 15
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_the_scripts_the_workflow_runs_end_with_exit_code_zero_when_they_get_to_their_last_line():
     # GitHub ends a step with the exit code of the last program that ran. The clean-up runs taskkill and schtasks
     # on things that are usually not there (codes other than 0), so each script says "0" itself at its end.

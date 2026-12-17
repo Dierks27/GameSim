@@ -1,6 +1,6 @@
 """Settings: config.yaml editor (values + their inline comments, line-preserving save with a backup), your data
 folder (backups, restore, bring in an old GridSim folder, recover a lost week), data refresh with per-source
-freshness, notification test, and the recommended Windows schedule."""
+freshness, notification test, the key for the sportsbook comparison, and the recommended Windows schedule."""
 from __future__ import annotations
 
 import math
@@ -24,8 +24,9 @@ cfg = common.cfg()
 # GRIDSIM_GUI_CONFIG lets tests point the editor at a scratch copy; normally this is the repo's config.yaml.
 CFG_PATH = Path(os.environ.get("GRIDSIM_GUI_CONFIG") or DEFAULT_CONFIG_PATH)
 
-common.page_header("Settings", "Model configuration, data, notifications and the recommended schedule.")
-tab_cfg, tab_mine, tab_data, tab_note, tab_sched = st.tabs(["Config", "Your data", "Data", "Notifications", "Schedule"])
+common.page_header("Settings", "Model configuration, data, notifications, sportsbooks and the recommended schedule.")
+tab_cfg, tab_mine, tab_data, tab_note, tab_books, tab_sched = st.tabs(
+    ["Config", "Your data", "Data", "Notifications", "Sportsbooks", "Schedule"])
 
 # ======================================================================================================
 with tab_cfg:
@@ -375,6 +376,136 @@ with tab_note:
                        f"and/or `{nc['discord_webhook_env']}=https://discord.com/api/webhooks/…`.")
     st.caption(f"`.env` lives in your data folder: `{data_dir() / '.env'}` (one left in the GridSim program folder by an "
                "older version is moved there automatically). Values are never shown here.")
+
+# ======================================================================================================
+with tab_books:
+    from urllib.parse import urlsplit
+
+    from gridsim import books, notify
+    bconf = {**books.DEFAULTS, **(cfg.raw.get("books") or {})}
+    key_name = bconf["key_env"]
+    # The service's address is written down in one place (gridsim/books.py); its website is that name without "api.".
+    odds_site = "https://" + (urlsplit(books.URL_SPORTS).hostname or "").removeprefix("api.")
+
+    def _save_key(value: str, said: str) -> None:
+        """Write the key into the data folder's .env and say so. The key itself is never shown, printed or logged."""
+        try:
+            where = notify.set_env(key_name, value)
+        except ValueError as e:                    # (the text names the problem, never the value)
+            ss["bk_msg"] = ("err", f"The key was not saved. {e}")
+        except OSError as e:
+            ss["bk_msg"] = ("err", f"The key was not saved: GridSim could not write `{data_dir() / '.env'}` "
+                                   f"({type(e).__name__}). If that file is open in Notepad, close it and try again.")
+        else:
+            ss["bk_msg"] = ("ok", f"{said} It is kept in `{where}`."
+                            + (f" A key is also set as a Windows environment variable ({key_name}); GridSim uses "
+                               "that one, not the one saved here." if os.environ.get(key_name, "").strip() else ""))
+
+    if ss.get("bk_msg"):
+        kind, msg = ss.pop("bk_msg")
+        (st.success if kind == "ok" else st.error)(msg)
+    st.markdown(
+        f"**What this is.** GridSim can put a second price next to every Kalshi contract: the fair chance worked out "
+        f"from the lines of up to {len(bconf['bookmakers'])} sportsbooks, so a Kalshi price that is out of line with "
+        "them stands out. GridSim records each such gap and grades it after the game; whether those gaps are worth "
+        "anything is not known until that record has grown (Signals page).")
+    st.markdown(
+        "**What it needs.** The sportsbook lines come from The Odds API, a separate service, and it asks for a key. "
+        f"The key is free: sign up with your e-mail address at [{odds_site}]({odds_site}) and choose the free plan "
+        f"({bconf['monthly_credits']} lookup credits a month, which is what GridSim plans for). The key arrives by "
+        "e-mail. It only lets GridSim read sportsbook lines; it is not an account at a sportsbook.")
+
+    bst = books.status(cfg)
+    in_file = bool(notify.read_env().get(key_name))
+    env_file = notify.env_path()
+    kept_in = env_file if env_file is not None and env_file.parent == data_dir() else data_dir() / ".env"
+    if bst["has_key"]:
+        key_html = "Key saved" + (f" (ends …{hr.esc(bst['key_tail'])})" if bst["key_tail"] else "")
+        key_note = ("set as a Windows environment variable" + (", which wins over the one saved here" if in_file else "")
+                    if bst["key_from_environment"] else f"{hr.esc(key_name)} in {hr.esc(kept_in.name)}")
+    else:
+        key_html, key_note = "<span class='muted'>not set</span>", ""
+    st.html(common.kv_html([("Key", key_html, key_note),
+                            ("Kept in", hr.esc(str(kept_in)), "a text file in your data folder, part of every backup")]))
+    if not bst["has_key"] and bst["enabled"]:
+        st.info("Sportsbook comparison is off: no key is saved yet.")
+    elif bst["error_kind"] == "key":
+        st.error(bst["message"])
+    elif bst["error_kind"] or bst["level"] == "paused":
+        st.warning(bst["message"])
+    else:
+        st.info(bst["message"])
+
+    def _take_key() -> None:
+        """Runs when Save key is pressed, before the page is drawn again: empty the box, so that the key does not
+        stay in it (or in this session's memory) whatever happens next."""
+        ss["bk_typed"], ss["bk_key"] = ss.get("bk_key") or "", ""
+
+    with st.form("bk_form", clear_on_submit=True, border=False):
+        st.text_input("Key from The Odds API", type="password", key="bk_key",
+                      placeholder="paste the key from the e-mail here",
+                      help="The key is a row of letters and digits, without spaces. GridSim never shows it again "
+                           "after saving: only its last three characters.")
+        save = st.form_submit_button("Save key", type="primary", icon=":material/key:", on_click=_take_key)
+    typed = (ss.pop("bk_typed", None) or "").strip()
+    if save:
+        ss.pop("bk_wait", None)
+        if not typed:
+            ss["bk_msg"] = ("err", "Nothing was saved: paste the key into the box first.")
+        else:
+            with st.spinner("Asking The Odds API whether it knows this key …"):
+                chk = books.check_key(typed, cfg)          # the free call: costs no lookup credit
+            if chk["ok"]:
+                left = chk.get("remaining")
+                _save_key(typed, "Key saved. " + chk["message"]
+                          + (" They start again on the 1st." if chk["status"] != 200 else
+                             "" if left is None else
+                             " No lookup credits are left this month; they start again on the 1st." if left <= 0 else
+                             f" {left} lookup credits are left this month."))
+            elif chk["ok"] is False:
+                ss["bk_msg"] = ("err", "The key was not saved. " + chk["message"])
+            else:                                          # no answer: keep it in this session only, and ask
+                ss["bk_wait"] = (typed, chk["message"])
+        st.rerun()
+    if ss.get("bk_wait"):
+        st.warning("**The key was NOT saved, because it could not be checked.** " + ss["bk_wait"][1] + " Check the "
+                   "internet connection, then paste the key and press **Save key** again. Or press **Save anyway** "
+                   "to save it unchecked: GridSim then finds out at its next look at the sportsbooks whether the key "
+                   "works, and this page says so.")
+        w1, w2, _ = st.columns([1.2, 1.2, 4])
+        if w1.button("Save anyway", icon=":material/save:", key="bk_anyway"):
+            _save_key(ss.pop("bk_wait")[0], "Key saved without checking it.")
+            st.rerun()
+        if w2.button("Don't save", key="bk_drop"):
+            ss.pop("bk_wait", None)
+            st.rerun()
+    if in_file:
+        if st.button("Remove key", icon=":material/delete:", key="bk_remove"):
+            ss.pop("bk_wait", None)
+            try:
+                notify.remove_env(key_name)
+            except (ValueError, OSError) as e:
+                ss["bk_msg"] = ("err", "The key was not removed"
+                                + (f". {e}" if isinstance(e, ValueError) else
+                                   f": GridSim could not write `{kept_in}` ({type(e).__name__}). If that file is open "
+                                   "in Notepad, close it and try again."))
+            else:
+                ss["bk_msg"] = ("ok", f"Key removed from `{kept_in}`. "
+                                + (f"A key is still set as a Windows environment variable ({key_name}), and GridSim "
+                                   "keeps using that one." if os.environ.get(key_name, "").strip() else
+                                   "Sportsbook comparison is off now. The record of gaps made so far is kept."))
+            st.rerun()
+    st.caption(
+        "GridSim looks at the sportsbooks a few times a day in a game week (about 23 looks in a normal week) and more "
+        "often on game days: about a day, 6 hours, 2 hours and 45 minutes before each kickoff time. It never looks "
+        "when a page is opened, only as part of a price check, so the PC has to be on and the background jobs running "
+        "(Schedule tab) or GridSim open. It looks less often by itself when the month's free credits would not last.")
+    st.caption(
+        f"A key set as a Windows environment variable named `{key_name}` wins over the one saved here. The saved key "
+        f"is one line in `{kept_in}`, a plain text file in your data folder. That file is part of every backup, so "
+        "your backups hold the key too"
+        + (" (they go to OneDrive)" if "onedrive" in str(userdata.backup_dir(cfg)).lower() else "")
+        + ". GridSim sends the key to The Odds API only, and never shows it or writes it anywhere else.")
 
 # ======================================================================================================
 with tab_sched:

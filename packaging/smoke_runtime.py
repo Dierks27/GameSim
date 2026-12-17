@@ -147,8 +147,20 @@ def main() -> int:
         assert pyw.name.lower() == "pythonw.exe" and pyw.is_file(), f"pythonw_exe() says {pyw}"
         return f"install_root() = {found}"
 
+    def sportsbook_arithmetic():
+        # Kalshi against the sportsbooks: the ladder table, the de-vig and a small built-in sample through the whole
+        # chain. Arithmetic only: it asks The Odds API nothing (a real request would spend the user's lookups, and
+        # this machine has no key), needs no key and neither reads nor writes .env.
+        from gridsim import books
+        where = pathlib.Path(books.__file__).resolve()
+        assert where.is_relative_to(root / "program"), f"gridsim.books imported from {where}"
+        res = books.self_check()
+        assert res["ok"], "; ".join(res["failed"])
+        return f"{len(res['checks'])} numbers as expected, ladder table rev {books.LADDER_REV}"
+
     check("gridsim is imported from <root>\\program", gridsim_from_program)
     check("gridsim.installed recognises the installed layout", installed_layout)
+    check("sportsbook comparison: its arithmetic (no request, no key)", sportsbook_arithmetic)
 
     pyw = str(exe.with_name("pythonw.exe"))
     cwd = os.environ.get("SystemRoot", r"C:\Windows")

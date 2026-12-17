@@ -11,6 +11,12 @@ A signal fires only when ALL pass (thresholds in config `scanner`):
      as "watchlist, not trusted yet"
 Confidence: strong (edge >= strong_edge and trusted), moderate (passes all), watchlist.
 Re-alerts only when the edge grows by realert_edge_growth, flips side, or disappears.
+
+Sportsbooks (gridsim/books.py, gridsim/gaps.py): each price check first lets books.refresh() look at the sportsbooks
+if a look is due, then reads Kalshi, so the two are seconds apart. The game's sportsbook consensus is saved with its
+prices (mk["books"], mk["quotes_utc"]), the board rates a contract against the sportsbooks' number when the two were
+taken together (game_board), and the gaps go to their own record (signals/gaps.csv). The signals above, the ledger,
+the phone alerts and the position watch stay what they were: GridSim's simulation against Kalshi.
 """
 from __future__ import annotations
 
@@ -50,14 +56,24 @@ def trust_table(cfg: Config) -> dict:
     One game counts once per market type: the many spread (or total) lines of a game are nearly the same bet, and a
     contract seen in many price checks is one signal, so n is the number of distinct games, CLV the average of the
     per-game averages and P&L the sum of the per-game averages (first sighting of each contract)."""
-    p = _dir(cfg) / "graded.csv"
+    return trust_from(cfg, _dir(cfg) / "graded.csv")
+
+
+def trust_from(cfg: Config, p: Path, after_fee: bool = False, only: pl.Expr | None = None) -> dict:
+    """The trust gate on one graded record file (graded.csv, or gaps.py's gaps_graded.csv): see trust_table.
+    after_fee: CLV counts after the fee paid (closing price - price - fee). only: keep just these rows."""
     out = {}
     if not p.exists():
         return out
     df = pl.read_csv(p, infer_schema_length=None)
+    if only is not None:
+        df = df.filter(only)
+    clv_of = pl.col("clv").cast(pl.Float64)
+    if after_fee:
+        clv_of = clv_of - pl.col("fee").cast(pl.Float64)
     for mt in df["market"].unique().to_list():
         x = first_sightings(df.filter((pl.col("market") == mt) & pl.col("clv").is_not_null()))
-        g = x.group_by("game_id").agg(pl.col("clv").cast(pl.Float64).mean(), pl.col("pnl").cast(pl.Float64).mean(),
+        g = x.group_by("game_id").agg(clv_of.mean(), pl.col("pnl").cast(pl.Float64).mean(),
                                       pl.len().alias("contracts"))
         n = g.height
         clv = float(g["clv"].mean()) if n else 0.0
@@ -74,6 +90,51 @@ def _depth(row: dict) -> float | None:
     return size * row["price"] if (size is not None and row.get("price")) else None
 
 
+def liquidity_fails(cfg: Config, r: dict, unknown_depth: bool = False) -> list[tuple]:
+    """Can this side really be bought at its price? The liquidity rules it fails, as (code, text, value).
+    unknown_depth: also fail when Kalshi did not say how much is offered at the price."""
+    sc = cfg.scanner
+    fails = []
+    depth = _depth(r)
+    if depth is not None and depth < float(sc["min_depth_dollars"]):
+        fails.append(("depth", f"depth ${depth:,.0f}", depth))
+    elif depth is None and unknown_depth:
+        fails.append(("nodepth", "depth unknown", None))
+    # (whole cents: 0.56 - 0.52 is 0.040000000000000036 in floating point, and 4 cents must not fail a 4-cent rule)
+    if r.get("spread") is not None and round(100 * r["spread"]) > round(100 * float(sc["max_spread"])):
+        fails.append(("spread", f"spread {100 * r['spread']:.0f}c", r["spread"]))
+    if (r.get("volume") or 0) < float(sc["min_volume"]):
+        fails.append(("volume", f"volume {r.get('volume') or 0:,.0f}", r.get("volume") or 0))
+    return fails
+
+
+def books_threshold(cfg: Config, r: dict) -> float:
+    """What a sportsbook-based edge has to reach: books.min_gap plus the allowance for the ladder model's own error
+    and for how far the sportsbooks disagree with each other (both_sides' books_err and books_disp)."""
+    from .books import _bc
+    return float(_bc(cfg)["min_gap"]) + float(r.get("books_err") or 0.0) + float(r.get("books_disp") or 0.0)
+
+
+def _books_checks(cfg: Config, r: dict, gap_trust: dict, sim_age_h: float, w: float) -> list[tuple]:
+    """The rules a side fails whose edge stands on the sportsbooks' number (both_sides base "books"): liquidity, with
+    an unknown depth counted as a catch; the sim's margin-of-error and age rules only when the sim has a say in the
+    adjusted chance (market_blend.weight above 0); and the track record of sportsbook GAPS (gaps.trust_table), never
+    the record of the sim's signals."""
+    sc = cfg.scanner
+    fails = liquidity_fails(cfg, r, unknown_depth=True)
+    if w > 0:
+        moe = r.get("moe") or 0.0
+        if r["edge"] <= float(sc["moe_multiple"]) * moe:
+            fails.append(("moe", f"edge {100 * r['edge']:.1f} within {sc['moe_multiple']}x MOE {100 * moe:.1f}", moe))
+        if sim_age_h > float(sc["max_sim_age_hours"]):
+            fails.append(("age", f"sim {sim_age_h:.1f} h old", sim_age_h))
+    tr = (gap_trust or {}).get(r["market"]) or {"n": 0, "trusted": False}
+    if not tr.get("trusted"):
+        fails.append(("gaptrust", f"sportsbook gaps on {r['market']} not proven yet ({tr.get('n', 0)} graded games)",
+                      tr.get("n", 0)))
+    return fails
+
+
 def _checks(cfg: Config, r: dict, trust: dict, sim_age_h: float, q_both: dict | None) -> tuple[list[tuple], dict]:
     """The signal rules one side of one contract fails, as (code, text, value) — and its market type's record."""
     sc = cfg.scanner
@@ -81,14 +142,7 @@ def _checks(cfg: Config, r: dict, trust: dict, sim_age_h: float, q_both: dict | 
     e, moe = r["edge"], r["moe"]
     if e <= float(sc["moe_multiple"]) * moe:
         fails.append(("moe", f"edge {100 * e:.1f} within {sc['moe_multiple']}x MOE {100 * moe:.1f}", moe))
-    depth = _depth(r)
-    if depth is not None and depth < float(sc["min_depth_dollars"]):
-        fails.append(("depth", f"depth ${depth:,.0f}", depth))
-    # (whole cents: 0.56 - 0.52 is 0.040000000000000036 in floating point, and 4 cents must not fail a 4-cent rule)
-    if r.get("spread") is not None and round(100 * r["spread"]) > round(100 * float(sc["max_spread"])):
-        fails.append(("spread", f"spread {100 * r['spread']:.0f}c", r["spread"]))
-    if (r.get("volume") or 0) < float(sc["min_volume"]):
-        fails.append(("volume", f"volume {r.get('volume') or 0:,.0f}", r.get("volume") or 0))
+    fails += liquidity_fails(cfg, r)
     if sim_age_h > float(sc["max_sim_age_hours"]):
         fails.append(("age", f"sim {sim_age_h:.1f} h old", sim_age_h))
     if q_both is not None:
@@ -143,6 +197,10 @@ def _catch_text(cfg: Config, code: str, value, market: str) -> str:
         return f"sim is {value:.0f} h old"
     if code == "flip":
         return "depends on a questionable QB"
+    if code == "nodepth":
+        return "Kalshi does not show how much is offered at this price"
+    if code == "gaptrust":
+        return f"no record yet on sportsbook gaps in {MARKET_WORD.get(market, market)} contracts"
     return f"no record yet on {MARKET_WORD.get(market, market)} contracts"
 
 
@@ -153,13 +211,16 @@ RATING_RANK = {"signal": 0, "unproven": 1, "catch": 2, "lean": 3, "small": 4, "n
 # An edge this large is more often GridSim missing something the market knows (an injury, a quarterback change, the
 # weather) than a mistake by the market: the board says so next to it. (Text only: the rating rules are unchanged.)
 BIG_EDGE = 0.10
+# ... and a sportsbook-based edge this large usually means one of the two prices is out of date.
+BIG_GAP_TEXT = "unusually large — check the news; one of the two prices is probably old"
 
 
 RATING_TEXT = {"signal": "Signal", "unproven": "Edge, unproven", "catch": "Edge, with a catch",
                "lean": "GridSim leans this way", "small": "Small edge", "none": "No edge"}
 
 
-def game_board(cfg: Config, summ: dict, mk: dict, trust: dict | None = None, now: dt.datetime | None = None) -> list[dict]:
+def game_board(cfg: Config, summ: dict, mk: dict, trust: dict | None = None, now: dt.datetime | None = None,
+               gap_trust: dict | None = None) -> list[dict]:
     """Every side of every Kalshi contract of ONE game: the market's chance, the sim's, the adjusted one
     (markets.both_sides) and a rating — also the sides without an edge, so the page can show the whole board.
 
@@ -168,8 +229,16 @@ def game_board(cfg: Config, summ: dict, mk: dict, trust: dict | None = None, now
     (an adjusted edge below scanner.min_edge), "none". A side where only the sim ALONE sees an edge of at least
     scanner.min_edge is a "lean": GridSim's opinion, which the adjustment does not credit as an edge.
     row["hard"] says whether a liquidity / margin-of-error / freshness rule fails (for edges and leans alike).
-    Not checked here: the questionable-QB test (it needs two more sims; the scheduled price check does it)."""
-    from .markets import both_sides
+    Not checked here: the questionable-QB test (it needs two more sims; the scheduled price check does it).
+
+    Sportsbooks: when mk carries the game's sportsbook consensus (mk["books"], taken at mk["quotes_utc"]) every row
+    also has p_books, base, gap, books_err, books_disp, books_why and books_age_min (markets.both_sides). A row whose
+    base is "books" stands on the sportsbooks' number and is rated by its own rules: it is an edge from
+    books.min_gap + books_err + books_disp (row["threshold"]), "catch" when it cannot really be bought (an unknown
+    depth counts), "unproven" until the record of sportsbook gaps (gaps.trust_table, `gap_trust`) has earned trust
+    and only then "signal"; the sim's margin-of-error and age rules apply only when market_blend.weight is above 0.
+    Without mk["books"] everything is as it was."""
+    from .markets import blend_weight, both_sides
     trust = trust_table(cfg) if trust is None else trust
     now = now or dt.datetime.now(dt.timezone.utc)
     age = 0.0
@@ -178,24 +247,43 @@ def game_board(cfg: Config, summ: dict, mk: dict, trust: dict | None = None, now
     except (KeyError, TypeError, ValueError):
         pass
     min_edge = float(cfg.scanner["min_edge"])
+    bk = mk.get("books") if isinstance(mk.get("books"), dict) else None
+    sides = both_sides(sim_probs(summ, mk), cfg, books=bk, quotes_utc=mk.get("quotes_utc") or mk.get("fetched_utc"),
+                       now=now)
+    w = blend_weight(cfg)
+    if any(r["base"] == "books" for r in sides):
+        from . import gaps
+        from .books import _bc
+        gap_trust = gaps.trust_table(cfg) if gap_trust is None else gap_trust
+        strong_more = max(float(_bc(cfg)["strong_gap"]) - float(_bc(cfg)["min_gap"]), 0.0)
     out = []
-    for r in both_sides(sim_probs(summ, mk), cfg):
+    for r in sides:
         r["moe"] = r.get("moe") or 0.0
         row = {**r, "depth_dollars": _depth(r), "confidence": None, "catches": [], "hard": False}
-        is_edge = r["edge"] >= min_edge
+        on_books = r["base"] == "books"
+        if on_books:
+            row["threshold"] = books_threshold(cfg, r)
+            is_edge = r["edge"] >= row["threshold"] - 1e-9
+        else:
+            is_edge = r["edge"] >= min_edge
         if is_edge or r["lean"] >= min_edge:
             # the rules are applied to the number the row stands on: the adjusted edge, or the sim's own lean
-            checks, _ = _checks(cfg, r if is_edge else {**r, "edge": r["lean"]}, trust, age, None)
-            hard = [c for c in checks if c[0] != "trust"]
+            if is_edge and on_books:
+                checks = _books_checks(cfg, r, gap_trust, age, w)
+            else:
+                checks, _ = _checks(cfg, r if is_edge else {**r, "edge": r["lean"]}, trust, age, None)
+            soft = ("trust", "gaptrust")
+            hard = [c for c in checks if c[0] not in soft]
             row["hard"] = bool(hard)
             row["catches"] = [_catch_text(cfg, code, val, r["market"]) for code, _, val in hard]
             if is_edge:
-                row["catches"] += [_catch_text(cfg, code, val, r["market"]) for code, _, val in checks if code == "trust"]
+                row["catches"] += [_catch_text(cfg, code, val, r["market"]) for code, _, val in checks if code in soft]
                 if r["edge"] >= BIG_EDGE:
-                    row["catches"].insert(0, "unusually large — check the news")
+                    row["catches"].insert(0, BIG_GAP_TEXT if on_books else "unusually large — check the news")
                 if not checks:
+                    strong = row["threshold"] + strong_more if on_books else float(cfg.scanner["strong_edge"])
                     row["rating"] = "signal"
-                    row["confidence"] = "strong" if r["edge"] >= float(cfg.scanner["strong_edge"]) else "moderate"
+                    row["confidence"] = "strong" if r["edge"] >= strong - (1e-9 if on_books else 0.0) else "moderate"
                 else:
                     row["rating"] = "catch" if hard else "unproven"
                     row["confidence"] = "watchlist"
@@ -239,7 +327,8 @@ def _read_snapshot(cfg: Config, season: int, week: int) -> dict:
 
 def week_board(cfg: Config, season: int | None = None, week: int | None = None, snapshot: Path | None = None) -> dict:
     """The boards of every upcoming game of the week from the LAST price check (no network, no simulation): Kalshi's
-    prices as saved then, against the sims the scheduled check uses (default sim count). Returns
+    prices as saved then (with the sportsbooks' consensus saved beside them, if any), against the sims the scheduled
+    check uses (default sim count). Returns
     {"ts_utc", "season", "week", "games": {game_id: {"matchup", "home", "away", "kickoff_utc", "rows" | None,
     "note"}}}; rows is None when the game has no cached sim or no saved prices (note says which)."""
     from .live import kickoff_utc
@@ -255,6 +344,13 @@ def week_board(cfg: Config, season: int | None = None, week: int | None = None, 
         snap = _read_snapshot(cfg, season, week)
     out["ts_utc"] = snap.get("ts_utc")
     trust = trust_table(cfg)
+    gap_trust = None                         # the record of sportsbook gaps: read only if some game has their lines
+    if any(isinstance(m, dict) and m.get("books") for m in (snap.get("games") or {}).values()):
+        try:
+            from . import gaps
+            gap_trust = gaps.trust_table(cfg)
+        except Exception:
+            gap_trust = {}                   # (an unreadable record is no record: nothing is rated as proven)
     now = dt.datetime.now(dt.timezone.utc)
     for g in games:
         ko = kickoff_utc(g)
@@ -282,7 +378,7 @@ def week_board(cfg: Config, season: int | None = None, week: int | None = None, 
             except (KeyError, TypeError, ValueError):
                 pass
             try:
-                entry["rows"] = game_board(cfg, summ, mk, trust, now)
+                entry["rows"] = game_board(cfg, summ, mk, trust, now, gap_trust)
                 for r in entry["rows"]:
                     r.update(game_id=g["game_id"], matchup=entry["matchup"], kickoff_utc=entry["kickoff_utc"])
             except Exception as e:           # one odd game must not blank the week
@@ -323,8 +419,14 @@ def record_by_price(cfg: Config, season: int | None = None) -> list[dict]:
 
 
 def scan(cfg: Config, season: int | None = None, week: int | None = None, notify_on: bool = False,
-         sims: int | None = None, verbose: bool = True, progress=None) -> list[dict]:
+         sims: int | None = None, verbose: bool = True, progress=None, manual: bool = False) -> list[dict]:
+    """One price check of a week's upcoming games: signals (returned, written to the ledger, sent to the phone when
+    notify_on), a snapshot of the prices, the sportsbook comparison and the position watch.
+
+    manual: a person pressed "Scan now" (the sportsbooks may then be asked outside the planned times, within
+    books.manual_min_gap_minutes and the month's budget)."""
     from .live import kickoff_utc
+    from . import books as _books, gaps as _gaps
     season, week, games = week_slate(cfg, season, week)
     k = Kalshi(cfg)
     trust = trust_table(cfg)
@@ -332,6 +434,7 @@ def scan(cfg: Config, season: int | None = None, week: int | None = None, notify
     state = json.loads(state_p.read_text()) if state_p.exists() else {}
     now = dt.datetime.now(dt.timezone.utc)
     all_sigs = []
+    all_gaps, compared = [], 0
     snap_games: dict = {}
     watch_data: dict = {}
     from . import positions as _pos
@@ -342,6 +445,19 @@ def scan(cfg: Config, season: int | None = None, week: int | None = None, notify
     watching = bool(notify_on and _pos.open_positions(cfg))
     if watching:                         # make sure the sims below use the latest injury report
         _pos.refresh_injuries_if_due(cfg, season)
+    # Sportsbooks first, Kalshi right after: the two sets of prices are then seconds apart, whatever the simulations
+    # below take. refresh() asks only when a look is due and never raises; this is the ONLY place it is called from.
+    bres = _books.refresh(cfg, games=games, manual=manual)
+    if verbose and bres.get("fetched"):
+        print(f"  sportsbook lines updated ({bres.get('events', 0)} games)")
+    elif verbose and bres.get("error"):
+        print(f"  sportsbooks: {bres['error']}")
+    try:                                 # (nothing left to play this week: Kalshi is not asked at all, as before)
+        if hasattr(k, "prefetch") and any(g.get("home_score") is None and not ((t := kickoff_utc(g)) and t <= now)
+                                          for g in games):
+            k.prefetch()
+    except Exception:
+        pass                             # Kalshi not answering: each game says so below, as before
     for gi, g in enumerate(games):
         if progress:
             progress(gi / max(len(games), 1), f"{g['away_team']} @ {g['home_team']}")
@@ -370,6 +486,17 @@ def scan(cfg: Config, season: int | None = None, week: int | None = None, notify
             if verbose:
                 print(f"  {g['game_id']}: Kalshi unavailable ({e})")
             continue
+        try:                             # the sportsbooks' consensus for this game, saved with its Kalshi prices
+            _gaps.attach(cfg, mk, g, now)
+        except Exception:                # (the comparison must never break the price check)
+            mk.pop("books", None)
+        try:
+            n_paired, grows = _gaps.compare(cfg, mk, g, now)
+            compared += bool(n_paired)
+            all_gaps += grows
+        except Exception as e:
+            if verbose:
+                print(f"  {g['game_id']}: sportsbook comparison skipped ({type(e).__name__})")
         snap_games[g["game_id"]] = mk
         if sims is None:                 # (a scan with its own sim count is not comparable with the watch's sims)
             watch_data[g["game_id"]] = (summ, mk)
@@ -425,6 +552,15 @@ def scan(cfg: Config, season: int | None = None, week: int | None = None, notify
         tmp = snap_p.with_name(snap_p.name + ".partial")       # (never a half-written snapshot under the real name)
         tmp.write_text(json.dumps({"ts_utc": now.isoformat(), "season": season, "week": week, "games": snap_games}))
         tmp.replace(snap_p)
+    # sportsbook gaps: their own record (signals/gaps.csv), written only when the two were taken together
+    try:
+        _gaps.record(cfg, all_gaps, now, games=compared, season=season, week=week)
+        if verbose:
+            for r in [r for r in all_gaps if r["level"] != "near"][:8]:
+                print(f"  [gap {r['level']:<4}] {r['matchup']:<12} {r['what']:<32} costs {100 * r['cost']:.0f}c, "
+                      f"sportsbooks {100 * r['p_books']:.0f}%, Kalshi {100 * r['p_kalshi']:.0f}%")
+    except Exception as e:
+        print(f"  sportsbook gaps not recorded ({type(e).__name__})")
     # ledger + re-alert logic
     led = _dir(cfg) / "ledger.csv"
     alerts = []
@@ -563,9 +699,11 @@ def backfill_closing_prices(cfg: Config, season: int | None = None, week: int | 
     return rep
 
 
-def _closing_index(cfg: Config, weeks: set[tuple[int, int]] | None = None) -> dict:
+def _closing_index(cfg: Config, weeks: set[tuple[int, int]] | None = None, books_out: dict | None = None) -> dict:
     """{(game_id, ticker): [(snapshot time, mid price), ...]} in file order, from one pass over the saved price
     snapshots. weeks: only read the files of these (season, week) pairs (the file name starts with them).
+    books_out: a dict to fill, in the same pass, with {game_id: [(snapshot time, sportsbook consensus), ...]} (each
+    sportsbook look once: every snapshot until the next look repeats it).
 
     Every price check saves a snapshot (dozens a day), so the files are read once per grading run, never once per
     signal; only the two numbers needed are kept, not the parsed files."""
@@ -583,6 +721,11 @@ def _closing_index(cfg: Config, weeks: set[tuple[int, int]] | None = None) -> di
         for gid, mk in games.items():
             if not isinstance(mk, dict):
                 continue
+            bk = mk.get("books")
+            if books_out is not None and isinstance(bk, dict) and bk.get("fetched_utc"):
+                seen = books_out.setdefault(gid, [])
+                if not seen or seen[-1][1].get("fetched_utc") != bk["fetched_utc"]:
+                    seen.append((ts, bk))
             for row in list((mk.get("moneyline") or {}).values()) + (mk.get("spread") or []) + (mk.get("total") or []):
                 if row.get("ticker") and row.get("yes_bid") is not None and row.get("yes_ask") is not None:
                     idx.setdefault((gid, row["ticker"]), []).append((ts, (row["yes_bid"] + row["yes_ask"]) / 2))
