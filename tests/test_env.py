@@ -3,6 +3,7 @@ uses it. No network (urllib is blocked for every test; the tab's one call goes t
 books._http_get), no real sleeps, and never the real data folder or the real data cache."""
 import json
 import os
+import types
 import urllib.request
 from pathlib import Path
 
@@ -40,7 +41,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.delenv(NAME, raising=False)
     monkeypatch.delenv("NTFY_TOPIC", raising=False)
     slept = []
-    monkeypatch.setattr(notify.time, "sleep", slept.append)
+    monkeypatch.setattr(notify, "time", types.SimpleNamespace(sleep=slept.append))   # (only notify's own waits)
     return {"data": data, "prog": prog, "tmp": tmp_path, "slept": slept}
 
 
@@ -315,16 +316,21 @@ def api_error(status, code, message):
 @pytest.fixture
 def page(tmp_path, monkeypatch):
     """The Settings page with a data folder, a state folder and a sportsbook cache folder of its own."""
+    import streamlit.delta_generator as dg
     from streamlit.testing.v1 import AppTest
 
     import gridsim.availability
+    # Outside "streamlit run", the first thing a page draws makes Streamlit look at the whole call stack once per
+    # process to see whether it is in a Python prompt. On Windows that took over a minute here: say it is done.
+    monkeypatch.setattr(dg, "_use_warning_has_been_displayed", True, raising=False)
     data = tmp_path / "GridSim Data"
     monkeypatch.setenv("GRIDSIM_DATA", str(data))
     monkeypatch.setenv("GRIDSIM_STATE", str(tmp_path / "state"))
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv(NAME, raising=False)
     monkeypatch.setattr(notify, "REPO_ROOT", tmp_path / "program")
-    monkeypatch.setattr(notify.time, "sleep", lambda s: None)
+    monkeypatch.setattr(notify, "time", types.SimpleNamespace(sleep=lambda s: None))   # (never the process-wide
+    # time.sleep: Streamlit's test runner waits with it, and spins for a minute on Windows when it returns at once)
     monkeypatch.setattr(books, "_dir", lambda cfg: tmp_path / "cache")       # never the real data cache
     monkeypatch.setattr(gridsim.availability, "source_freshness", lambda cfg, season: {})   # (the Data tab's lookup)
     books._MEMO.clear()

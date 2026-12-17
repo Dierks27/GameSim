@@ -776,7 +776,7 @@ def test_no_answer_keeps_the_old_lines_and_tries_three_times_an_hour(env, net, a
     bk = B.for_game(env, KC_DET, T("2026-12-20T12:55"))
     assert bk["ok"] and bk["fetched_utc"] == "2026-12-19T18:30:00+00:00"
     s = B.status(env, T("2026-12-20T12:55"), WEEK)
-    assert s["error_kind"] == "network" and B.MSG_NET in s["message"] and "Last compared" in s["message"]
+    assert s["error_kind"] == "network" and B.MSG_NET in s["message"] and "Sportsbooks last read" in s["message"]
 
 
 def test_refresh_never_raises_and_a_full_disk_spends_nothing(env, net, monkeypatch):
@@ -937,7 +937,7 @@ def test_status_says_it_in_plain_words(env, net, monkeypatch):
     assert s["fetched_utc"] == B._iso(now) and s["age_minutes"] == 20.0 and s["events"] == 6 and s["books"] == 10
     assert s["remaining"] == 497 and s["remaining_known"] and s["monthly"] == 500 and s["used"] == 3 and s["error"] == ""
     assert s["next_utc"] == "2026-12-20T19:05:00+00:00"          # two hours before the 4:05 window
-    for part in ("Last compared ", "10 sportsbooks", "497 of 500 free lookup credits left this month", "one look costs 3",
+    for part in ("Sportsbooks last read ", "10 sportsbooks", "497 of 500 free lookup credits left this month", "one look costs 3",
                  "next look about "):
         assert part in s["message"], s["message"]
     assert len(n.calls) == 1                                     # status itself never asks anything

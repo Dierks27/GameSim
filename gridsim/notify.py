@@ -85,7 +85,8 @@ def _env_edit(name: str, value: str | None) -> Path | None:
     try:
         tmp.write_bytes((eol.join(lines) + eol if lines else "").encode("utf-8"))
         try:                                       # the file holds secrets: on a shared (non-Windows) PC, yours only
-            os.chmod(tmp, (target.stat().st_mode & 0o777) if target.exists() else 0o600)
+            # (always writable: a read-only temp file could not be removed again on Windows if the swap fails)
+            os.chmod(tmp, ((target.stat().st_mode & 0o777) | 0o200) if target.exists() else 0o600)
         except OSError:
             pass
         for wait in (0, 0.2, 0.5, 1, 2):           # Windows: Notepad / a sync tool may hold the file for a moment

@@ -190,7 +190,9 @@ def page(name, monkeypatch=None):
     """One page as a script of its own. (A page that links to another one needs the whole app's menu for that link:
     pass monkeypatch and the link is left out.)"""
     import streamlit as st
+    import streamlit.delta_generator as dg
     from streamlit.testing.v1 import AppTest
+    dg._use_warning_has_been_displayed = True      # (skip Streamlit's once-per-process "am I in a prompt?" stack walk)
     if monkeypatch is not None:
         monkeypatch.setattr(st, "page_link", lambda *a, **k: None)
     at = AppTest.from_file(str(APP / "pages" / name), default_timeout=90)
@@ -410,12 +412,14 @@ def test_signals_page_with_sportsbooks(week, monkeypatch):
     graded(saved["cfg"], "flag", 4, 0.02)                 # too few to say
     graded(saved["cfg"], "thin", 34, 0.02)                # moved toward the sportsbooks
     graded(saved["cfg"], "near", 31, -0.001)              # no clear move
-    at = page("signals.py").run()
+    at = page("signals.py")
+    at.session_state["set_season"] = 2026      # the season the made-up data is in, whatever today is
+    at = at.run()
     assert not at.exception
     text = said(at)
     assert "#### Kalshi against the sportsbooks" in text and B.MSG_NO_KEY not in text
     assert any(c.value.startswith("Sportsbooks: 6 books at ") and c.value.endswith("taken with these Kalshi prices.") for c in at.caption)
-    assert any(c.value.startswith("Last compared ") and "free lookup credits left this month" in c.value for c in at.caption)
+    assert any(c.value.startswith("Sportsbooks last read ") and "free lookup credits left this month" in c.value for c in at.caption)
     # the board: Kalshi's chance, the sportsbooks' chance, an edge that stands on it and is not proven
     b = table_with(at, "rating", "GridSim")
     assert b["head"] == ["rating", "game", "you buy", "costs", "pays", "Kalshi", "sportsbooks", "GridSim", "edge", "lean", "catch", "open"]
@@ -451,7 +455,9 @@ def test_signals_page_with_sportsbooks(week, monkeypatch):
 
 def test_signals_page_without_a_key_says_so_once_and_changes_nothing_else(week):
     week["save"](books=False)
-    at = page("signals.py").run()
+    at = page("signals.py")
+    at.session_state["set_season"] = 2026      # the season the made-up data is in, whatever today is
+    at = at.run()
     assert not at.exception
     text = said(at)
     assert text.count(B.MSG_NO_KEY) == 1 and B.MSG_NO_KEY in [i.value for i in at.info]
@@ -459,13 +465,15 @@ def test_signals_page_without_a_key_says_so_once_and_changes_nothing_else(week):
     assert b["head"] == ["rating", "game", "you buy", "costs", "pays", "Kalshi", "GridSim", "edge", "lean", "catch", "open"]
     assert b["classes"]["pays"].endswith("w2") and b["classes"]["Kalshi"].endswith("w3") and "w" not in b["classes"]["lean"]
     assert not any("cost then" in t["head"] or "reading" in t["head"] for t in tables(at))
-    assert "Last compared" not in text and "No comparison yet" not in text and "With the sportsbooks" not in text
+    assert "Sportsbooks last read" not in text and "No comparison yet" not in text and "With the sportsbooks" not in text
 
 
 def test_signals_page_with_a_key_and_nothing_read_yet(week, monkeypatch):
     with_key(monkeypatch)
     week["save"](books=False)
-    at = page("signals.py").run()
+    at = page("signals.py")
+    at.session_state["set_season"] = 2026      # the season the made-up data is in, whatever today is
+    at = at.run()
     assert not at.exception
     text = said(at)
     assert B.MSG_NO_KEY not in text and "No sportsbook lines yet" in text and "No comparison yet." in text
@@ -480,7 +488,9 @@ def test_scan_now_is_a_manual_look(week, monkeypatch):
     week["save"]()
     asked = []
     monkeypatch.setattr(scanner, "scan", lambda cfg, season=None, wk=None, **kw: asked.append(kw) or [])
-    at = page("signals.py").run()
+    at = page("signals.py")
+    at.session_state["set_season"] = 2026      # the season the made-up data is in, whatever today is
+    at = at.run()
     next(b for b in at.button if b.label == "Scan now").click().run()
     assert not at.exception and len(asked) == 1 and asked[0]["manual"] is True and asked[0]["notify_on"] is False
 
@@ -555,8 +565,10 @@ def test_parlay_page_says_what_the_adjusted_chance_stands_on(week, monkeypatch):
     at = page("parlay.py").run()
     assert not at.exception
     text = said(at)
-    assert "the market's number is the sportsbooks' fair chance; for every other leg it is Kalshi's own middle price" in text
+    assert "Parlays are always measured against Kalshi's own price" in text and "for comparison only" in text
     assert any(c.value.startswith("Sportsbooks: 6 books at ") for c in at.caption)
+    # the made-up week has every home team 8 points under the sportsbooks' number: no parlay may show a value from that
+    assert "Value per" not in text or "+" not in "".join(t for t in text.split("Value per")[1:2])[:40]
     no_latex(at)
 
 

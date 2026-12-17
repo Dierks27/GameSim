@@ -52,13 +52,23 @@ def combine(legs: list[dict]) -> dict:
     return out
 
 
-def candidates(board: dict, per_band: int = 2) -> dict[str, list[dict]]:
+def kalshi_adj(r: dict, weight: float = 0.0) -> float:
+    """A leg's adjusted chance measured against KALSHI's own price, also when the board row stands on the
+    sportsbooks' number."""
+    if r.get("base") == "books":
+        return r["p_market"] + weight * (r["p_side"] - r["p_market"])
+    return r.get("p_adj", r["p_side"])
+
+
+def candidates(board: dict, per_band: int = 2, weight: float = 0.0, min_lean: float = 0.0) -> dict[str, list[dict]]:
     """Per game, the sides worth putting in a parlay: an adjusted edge, or at least GridSim's own lean, of
     scanner.min_edge or more, with no liquidity / margin-of-error / freshness catch (so a price you can really
     get) — the best few costing under 50¢ and the best few at 50¢+."""
     out = {}
     for gid, g in (board.get("games") or {}).items():
-        rows = [r for r in (g.get("rows") or []) if r.get("rating") in ("signal", "unproven")
+        rows = [r for r in (g.get("rows") or [])
+                if (r.get("rating") in ("signal", "unproven")
+                    and (r.get("base") != "books" or (r.get("lean") or 0.0) >= min_lean))
                 or (r.get("rating") == "lean" and not r.get("hard"))]
         keep, seen = [], set()
         for lo, hi in ((0.0, 0.5), (0.5, 1.01)):
@@ -66,7 +76,8 @@ def candidates(board: dict, per_band: int = 2) -> dict[str, list[dict]]:
             # (the adjusted edge is rounded first: at weight 0 it is the same trading cost for every side, and its
             # floating-point noise must not decide; the lean does)
             for r in sorted((r for r in rows if lo <= r["cost"] < hi),
-                            key=lambda r: (-round(r["edge"], 6), -r.get("lean", 0.0))):
+                            key=lambda r: (-round(kalshi_adj(r, weight) - r["cost"] if r.get("base") == "books"
+                                                  else r["edge"], 6), -r.get("lean", 0.0))):
                 # the many spread / total lines of a game are nearly one bet, and "X wins", "Y does not win" and
                 # "X wins or loses by 2 or fewer" are one idea: one leg per idea and price band
                 key = (idea(r), lo)
@@ -82,7 +93,8 @@ def candidates(board: dict, per_band: int = 2) -> dict[str, list[dict]]:
     return out
 
 
-def auto_parlays(board: dict, max_legs: int = 4, per_tier: int = 5, max_combos: int = 600_000) -> dict:
+def auto_parlays(board: dict, max_legs: int = 4, per_tier: int = 5, max_combos: int = 600_000,
+                 weight: float = 0.0, min_lean: float = 0.0) -> dict:
     """Parlays of 2..max_legs legs, one leg per game, built from the sides GridSim likes this week (see
     candidates), grouped by how often they hit by the ADJUSTED chance — safer / middle / long shot — and ranked
     inside a group by adjusted value per $1 (adjusted chance ÷ cost − 1), then by GridSim's own. With
@@ -92,7 +104,7 @@ def auto_parlays(board: dict, max_legs: int = 4, per_tier: int = 5, max_combos: 
 
     Returns {"tiers": {key: [parlay, ...]}, "games_with_edges": n, "legs_considered": n, "checked": n,
     "partial": True when max_combos stopped the search early}."""
-    cands = candidates(board)
+    cands = candidates(board, weight=weight, min_lean=min_lean)
     games = sorted(cands)
     found = {k: [] for k, *_ in TIERS}
     checked, full = 0, False
@@ -105,7 +117,7 @@ def auto_parlays(board: dict, max_legs: int = 4, per_tier: int = 5, max_combos: 
                 checked += 1
                 p = cost = p_sim = 1.0
                 for x in legs:
-                    p *= x.get("p_adj", x["p_side"])
+                    p *= kalshi_adj(x, weight)
                     p_sim *= x["p_side"]
                     cost *= x["cost"]
                 for key, _, lo, hi in TIERS:
@@ -126,7 +138,7 @@ def auto_parlays(board: dict, max_legs: int = 4, per_tier: int = 5, max_combos: 
                 continue
             for i in ids:
                 used[i] = used.get(i, 0) + 1
-            c = combine([{"p": x.get("p_adj", x["p_side"]), "p_sim": x["p_side"], "moe": x.get("moe"),
+            c = combine([{"p": kalshi_adj(x, weight), "p_sim": x["p_side"], "moe": x.get("moe"),
                           "cost": x["cost"]} for x in legs])
             picked.append({**c, "legs": list(legs), "can_roll": can_roll(list(legs))})
             if len(picked) >= per_tier:

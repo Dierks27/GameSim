@@ -332,7 +332,7 @@ try:
                    "price at kickoff, so with no movement at all it comes out a little below zero. Each contract "
                    "counts once, the first time its gap was seen; a game counts once. An edge that stands on the "
                    f"sportsbooks' number is rated 🟢 only after {cfg.scanner['trust_min_graded']} graded games of "
-                   "that type whose over-the-threshold gaps moved Kalshi's way after the fee, without losing money"
+                   "that type in which, for the gaps over their threshold, Kalshi's price moved toward the sportsbooks' number by more than the fee on average and buying them did not lose money"
                    + (f" (graded games so far: {proven})." if proven else "."))
     elif last.get("ts_utc"):
         st.caption("No graded gaps yet. A gap is graded after its game: did it win, and did Kalshi's price move "

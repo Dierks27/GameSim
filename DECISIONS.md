@@ -975,3 +975,22 @@ last look within 90 minutes of kickoff). Gaps never reach the phone in this vers
   simulation fails before it reads that game's prices.
 - Not built: the "who was closer, Kalshi or the sportsbooks" table (a Brier comparison per finished game). The two
   differ by 1 to 2¢, so it would read "too close to call" for a long time.
+
+**Review before release (2026-12-17).** Five reviewers re-derived the ladder, the sides and signs, the budget (a
+whole 2026 season on a fake clock: 246–381 credits a month, never past the reserve, also with "Scan now" every five
+minutes), the key handling and the no-key behaviour (scan, ledger, alerts, boards and parlays identical to the
+version before, apart from the renamed headings). What they changed:
+
+- **Parlays keep Kalshi's own price as their yardstick.** As first built, a row standing on the sportsbooks' number
+  was a parlay leg from its gap alone and its chance was the sportsbooks' number, so the list showed "+24% value"
+  from unproven gaps multiplied together, with legs GridSim rated below cost. `parlay.kalshi_adj` now measures every
+  leg against Kalshi's price (plus the blend weight), a sportsbook-based row is a leg only when GridSim's own lean
+  is at least `scanner.min_edge`, and the sportsbooks' number is shown on the leg for comparison only.
+- A key with a character that cannot be sent (a curly quote pasted from an e-mail) is refused as "not a key"
+  instead of being reported as "no internet"; the temporary file of the `.env` writer is always writable, so a
+  failed swap on Windows cannot leave a copy of the key behind.
+- Wording: the status line says "Sportsbooks last read", the rule for 🟢 is stated the right way round, the
+  accuracy figure is given for spreads only (totals use a plain bell curve with an estimated allowance).
+- Tests: the `.env` tests replaced the whole process's `time.sleep`, which made Streamlit's test runner spin and
+  time out on the Windows build; they now replace only `notify`'s own.
+

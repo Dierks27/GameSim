@@ -149,7 +149,7 @@ with kalshi_tab:
                  (f"{sum(r['rating'] == 'signal' for r in edge_rows)} pass every rule · "
                   f"{sum(r['rating'] == 'unproven' for r in edge_rows)} unproven · "
                   f"{sum(r['rating'] == 'catch' for r in edge_rows)} with a catch") if edge_rows
-                 else "none: every price is at or above the estimate it is measured against"),
+                 else "none: no price is far enough below the estimate it is measured against"),
                 ("GridSim leans", f"{len(leans)}",
                  f"sides GridSim alone rates at least {100 * float(common.cfg().scanner['min_edge']):.0f} points above their cost"),
                 ("Top of the list", hr.esc(top["what"]) if top else "—",
@@ -180,8 +180,9 @@ with kalshi_tab:
                     "price). **GridSim** — how often it won in the simulations, ± its margin of error.\n"
                     "- **Sportsbooks** — the chance about ten sportsbooks give the same thing, from their who-wins, "
                     "point-spread and total lines with their margin taken out. A sportsbook posts one spread and one "
-                    "total per game; the chance for Kalshi's other lines is worked out from those with a table of how "
-                    "NFL games have ended, good to about 1 or 2 points. A dash means there is no number; *3 h old* or "
+                    "total per game; the chance for Kalshi's other lines is worked out from those (for spreads with a "
+                    "table of how NFL games have ended, good to about 1 or 2 points; for totals with a plain bell "
+                    "curve, where that figure is an estimate). A dash means there is no number; *3 h old* or "
                     "*not used* next to it means it is shown for comparison only.\n"
                     "- **Edge** = the best outside estimate − costs (see the box above). **Lean** = GridSim − costs: "
                     "the edge there would be if GridSim alone were right.\n"
@@ -194,7 +195,9 @@ with kalshi_tab:
                     "sportsbooks*) has earned trust. At any other time the outside estimate is Kalshi's own middle "
                     "price. A gap is a fact about two prices at one moment, not a forecast.\n"
                     f"- 🟢 **Signal** — an edge of at least {100 * float(common.cfg().scanner['min_edge']):.0f} "
-                    "points that passes every rule, including a proven record for that type of contract. "
+                    "points (or, when it is counted from the sportsbooks' number, at least that contract's own "
+                    "threshold, which can be 3 points for a who-wins contract) that passes every rule, including a "
+                    "proven record for that type of contract. "
                     "🟡 **Unproven** — the same without the record. 🟠 **Catch** — an edge with a problem.\n"
                     "- ⚪ **Lean** — no edge after adjusting, but GridSim alone rates it at least "
                     f"{100 * float(common.cfg().scanner['min_edge']):.0f} points above its cost. Useful as a second "

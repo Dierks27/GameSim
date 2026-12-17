@@ -966,3 +966,29 @@ def test_gaps_are_graded_wherever_the_signals_are():
         assert text.count("grade_signals(cfg)") == text.count("grade_gaps(cfg)") >= 1, name
     used = [p.name for p in py_files("gridsim") if re.search(r"(?<!def )\bgrade_signals\(", p.read_text(encoding="utf-8"))]
     assert sorted(used) == ["autopilot.py", "cli_ext.py", "live.py"]      # a new place that grades must grade both
+
+
+def test_parlays_stay_measured_against_kalshis_own_price_and_take_only_legs_gridsim_leans_to():
+    """A row that stands on the sportsbooks' number is 'unproven' from the gap alone. In a parlay that would be
+    unproven gaps multiplied together: the list keeps Kalshi's own price as its yardstick and its old rule for a leg."""
+    from gridsim import parlay
+
+    def row(game, what, team, cost, kalshi, books_p, sim, rating, base="books"):
+        return {"what": what, "market": "moneyline", "team": team, "side": "YES", "cost": cost, "p_market": kalshi,
+                "p_books": books_p, "p_side": sim, "base": base, "p_adj": books_p if base == "books" else kalshi,
+                "edge": (books_p if base == "books" else kalshi) - cost, "lean": sim - cost, "rating": rating,
+                "hard": False, "moe": 0.02, "matchup": game, "kickoff_utc": None, "ticker": f"T-{game}-{team}"}
+    board = {"games": {
+        "g1": {"rows": [row("A @ B", "B wins", "B", 0.54, 0.52, 0.60, 0.64, "unproven")]},      # GridSim leans to it too
+        "g2": {"rows": [row("C @ D", "D wins", "D", 0.54, 0.52, 0.60, 0.35, "unproven")]},      # GridSim does not
+        "g3": {"rows": [row("E @ F", "F wins", "F", 0.40, 0.385, None, 0.47, "lean", base="kalshi")]}}}
+    cands = parlay.candidates(board, weight=0.0, min_lean=0.04)
+    assert sorted(cands) == ["g1", "g3"]                                       # the leg GridSim rates below cost is out
+    res = parlay.auto_parlays(board, weight=0.0, min_lean=0.04)
+    found = [p for tier in res["tiers"].values() for p in tier]
+    assert len(found) == 1
+    p = found[0]
+    assert p["p"] == pytest.approx(0.52 * 0.385)                               # Kalshi's own numbers, not 0.60
+    assert p["p"] < p["cost"]                                                  # and so never a "value" from gaps
+    assert parlay.kalshi_adj({"base": "books", "p_market": 0.5, "p_side": 0.7}, weight=0.5) == pytest.approx(0.6)
+    assert parlay.kalshi_adj({"base": "kalshi", "p_adj": 0.44, "p_side": 0.7}) == 0.44

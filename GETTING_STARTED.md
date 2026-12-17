@@ -242,6 +242,8 @@ A parlay pays only when every leg wins.
   separately is not a parlay); Kalshi sells combinations itself, at its own price, so look before you buy. And by the
   adjusted numbers a parlay is worth about 10% less than it costs with two legs and about 15% less with three (the
   fees and the gap between buy and sell prices on every leg). The lists put the least costly ones first.
+  Parlays are always measured against Kalshi's own price; where the sportsbooks' number for a leg is known it is
+  shown beside it for comparison only.
 - **Build your own:** pick a game, a *Leg type*, fill in the details and press **Add leg** (e.g. *MIN wins*, *over
   45.5*, *Jefferson over 64.5 receiving yards*). Pick another game and add more legs if you like, then press **Price
   it**. Legs in the same game are counted **together** in the same simulated games (so legs that help or hurt each
@@ -447,9 +449,11 @@ many credits are left and when the next look is planned.
 - A gap of 10 points or more gets the note *unusually large — check the news; one of the two prices is probably
   old*. Kalshi and the sportsbooks are rarely that far apart for long.
 - **Where the spread and total numbers come from.** A sportsbook posts one spread and one total per game; Kalshi
-  lists many lines. GridSim works the others out from a table of how NFL games have ended since 2015 (3,236 games:
-  a 3-point win is far more common than a 4-point win, and so on). Checked against the sportsbooks' own who-wins
-  prices, that method is off by about 1 point on average and by no more than about 2 points nine times in ten.
+  lists many lines. For spreads GridSim works the others out from a table of how NFL games have ended since 2015
+  (3,236 games: a 3-point win is far more common than a 4-point win, and so on). Checked against the sportsbooks'
+  own who-wins prices, that method is off by about 1 point on average and by no more than about 2 points nine
+  times in ten. For totals it uses a plain bell curve around the sportsbooks' total; there is nothing to check
+  that against directly, so its 2-point allowance is an estimate.
 
 **On the Signals page**, the section *Kalshi against the sportsbooks* shows:
 
@@ -484,7 +488,7 @@ Gaps never reach your phone: the phone alerts are GridSim's own signals only.
   **Extract All…** → type exactly the same place as the first time (**`C:\GridSim`** — not the GameSim-… folder
   inside it) → **Extract** → choose **Replace the files in the destination**. Then double-click **Setup GridSim** once.
 
-**Which version do I have?** Look at the bottom of the left-hand menu in GridSim: *GridSim version 2026.12.17 · …*
+**Which version do I have?** Look at the bottom of the left-hand menu in GridSim: *GridSim version 2026.12.18 · …*
 The version is the date the update was released, so after an update it shows a newer date. The same line is the
 first thing in the black Start GridSim window.
 

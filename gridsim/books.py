@@ -935,6 +935,10 @@ def check_key(key: str, cfg=None, timeout: float | None = None) -> dict:
     key = (key or "").strip()
     if not key or any(ch.isspace() for ch in key):
         return {**out, "ok": False, "message": "That is not a key: it is empty or has a space in it."}
+    if not (key.isascii() and key.isprintable()):      # (it could not even be sent: not "no internet")
+        return {**out, "ok": False, "message": "That is not a key: it has a character in it that a key cannot have "
+                "(for example a curly quotation mark or an invisible character). Copy it again, without anything "
+                "around it."}
     try:
         status, headers, body = _http_get(URL_SPORTS, key, timeout=float(timeout or _bc(cfg)["timeout"]))
     except Exception:
@@ -1046,7 +1050,7 @@ def status(cfg, now: dt.datetime | None = None, games: list[dict] | None = None)
     if out["error_kind"] in ("key", "quota"):
         msg = out["error"]
     else:
-        parts = [f"Last compared {_local(fetched, now)}" if fetched else "No sportsbook lines yet",
+        parts = [f"Sportsbooks last read {_local(fetched, now)}" if fetched else "No sportsbook lines yet",
                  f"{out['books']} sportsbook{'s' if out['books'] != 1 else ''}" if fetched else "", credits]
         if level == "paused":
             parts.append("paused until the 1st to stay inside the free credits")

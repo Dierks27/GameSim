@@ -1045,7 +1045,12 @@ def _auto_parlays(season: int | None, week: int | None, band: str, max_legs: int
     from gridsim import parlay
     wb = week_board(season, week)
     games = {gid: {**g, "rows": [r for r in (g.get("rows") or []) if in_band(r, band)]} for gid, g in wb["games"].items()}
-    return parlay.auto_parlays({"games": games}, max_legs=max_legs)
+    from gridsim.markets import blend_weight
+    # Parlays stay measured against Kalshi's own price, and legs stay sides GridSim itself leans to: the
+    # sportsbooks' number is shown on each leg for comparison only (unproven gaps multiplied together would
+    # show a "value" nobody has earned).
+    return parlay.auto_parlays({"games": games}, max_legs=max_legs, weight=blend_weight(cfg()),
+                               min_lean=float(cfg().scanner["min_edge"]))
 
 
 def auto_parlays(season: int | None, week: int | None, band: str, max_legs: int) -> dict:
