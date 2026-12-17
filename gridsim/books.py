@@ -48,7 +48,8 @@ DEFAULTS = {
     "manual_min_gap_minutes": 15, "min_books": 5, "max_market_age_minutes": 10, "pair_max_gap_minutes": 15,
     "display_max_age_hours": 24, "ml_spread_check": 0.03, "spread_range_points": 10.5, "max_main_spread": 10.5,
     "total_range_points": 9.5, "min_gap": 0.02, "strong_gap": 0.04,
-    "model_error": {"moneyline": 0.01, "spread": 0.02, "total": 0.02}, "timeout": 10,
+    "model_error": {"moneyline": 0.01, "spread": 0.02, "total": 0.02},
+    "big_win_points": 10.5, "big_win_error": 0.05, "timeout": 10,
 }
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -512,6 +513,12 @@ def fair_yes(row: dict, bk: dict | None, playoff: bool | None = None, cfg=None) 
         if kind != "moneyline":
             out["p"] = f(float(sub["mu"]))
             out["err"] = float(bc["model_error"][kind])
+            # "TEAM wins by 10.5 or more": on the 2026 season the ladder sat about 2.5 cents above Kalshi on these
+            # every week, and nearly every gap it showed was that standing difference (DECISIONS.md, "How often
+            # Kalshi and the sportsbooks differ"). Until it is known which of the two is right, such a contract
+            # needs a much bigger gap.
+            if kind == "spread" and float(row["line"]) >= float(bc["big_win_points"]) - 1e-9:
+                out["err"] = max(out["err"], float(bc["big_win_error"]))
             out["disp"] = abs(f(float(sub["mu_q75"])) - f(float(sub["mu_q25"]))) / 2.0
     except (KeyError, TypeError, ValueError):
         return {**out, "p": None, "err": None, "disp": None, "why": "the sportsbook numbers for this game are incomplete"}

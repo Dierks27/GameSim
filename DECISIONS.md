@@ -994,3 +994,41 @@ version before, apart from the renamed headings). What they changed:
 - Tests: the `.env` tests replaced the whole process's `time.sleep`, which made Streamlit's test runner spin and
   time out on the Windows build; they now replace only `notify`'s own.
 
+## How often Kalshi and the sportsbooks differ (2026-12-17)
+
+**Question from the user after the first live look found nothing:** "Is there really going to be a time when they
+are that far apart?" Measured on the season so far instead of waiting for the record: Kalshi's public price history
+(hourly quotes) for all 208 finished 2026 games, 8,458 contracts with a quote before kickoff, 5,657 of them inside
+the range the comparison uses, against the sportsbooks' closing line from the schedule file run through the
+production functions (`books.anchor_spread`, `anchor_total`, `fair_yes`, `markets.fee`). A second analyst rebuilt
+all 67,579 rows from the raw answers with his own code (identical; his result from the final score agrees with
+Kalshi's own settlement on 8,458 of 8,458 contracts); a third attacked the inference.
+
+| at kickoff | contracts | median difference | 90th pct | sides ≥ 2¢ after costs / games | at the alert threshold |
+|---|---|---|---|---|---|
+| who wins | 416 | 0.9¢ | 2.0¢ | 0 / 0 | 0 |
+| spread ladder | 3,104 | 1.0¢ | 2.5¢ | 19 / 17 | 1 (JAX by 14.5+, week 5; it lost) |
+| total ladder | 2,137 | 0.9¢ | 2.1¢ | 0 / 0 | 0 |
+
+- Buying costs about 2.5¢ (fee plus half the bid-ask), more than the typical difference. 191 of 208 games had no
+  2-cent gap anywhere. 2025 who-wins (249 games): no side at 3¢.
+- **Who was closer to the results: a dead heat** (Brier 0.21668 Kalshi, 0.21669 sportsbooks).
+- **The few gaps are mostly the ladder, not Kalshi.** 17 of the 19 are "the favourite wins by 10.5 or more"; on
+  strikes of 13.5 and up the ladder sits 2 to 3.5¢ above Kalshi every week (28.9% against 26.4%; it happened 27.6%
+  ± 3.9). Results cannot say which is right (it would take about 20 seasons), and 2.5¢ is what it costs to buy.
+  `books.big_win_error` (5¢ for "wins by `big_win_points` 10.5 or more") now keeps that standing difference from
+  being rated as an edge.
+- Did the gaps pay: unanswerable. 17 bets at 2¢ or more: +4.5¢ each, 95% range −19 to +29. Across 144 ways of
+  cutting it nothing is distinguishable from "Kalshi's price is right".
+- Kalshi alone during the week: who-wins quotes are 1¢ wide all week; in the last three days not one hour in about
+  350,000 contract-hours offered a side 4¢ under Kalshi's own before-and-after price. Three to seven days out there
+  were 28 such who-wins hours in 17 games, and ladder quotes are wider than 4¢ about 15% of the time.
+
+**Limits.** One closing line of unknown minute, not ten books read in the same minute as Kalshi, so a window of
+minutes around news (one side stale) cannot be seen here; that is what the live record (`signals/gaps.csv`) can
+see. One season. Quotes, not the size on offer.
+
+**What it means for the feature.** Near kickoff the two markets are one price: expect about one alert a season, and
+read it as "look at this", not as an edge. The comparison earns its place as a check: when GridSim's simulation
+disagrees with Kalshi by 5¢, it is disagreeing with the whole betting market, not finding a soft spot.
+

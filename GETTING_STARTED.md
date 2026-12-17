@@ -415,6 +415,16 @@ file `.env` in your data folder. That file is part of every backup, so your back
 hold the key too. Without a key every page that lists contracts says one line — *Sportsbook comparison is off. Add
 a free key under Settings → Sportsbooks.* — and everything else works exactly as before.
 
+**How often there is a gap: almost never, measured.** For all 208 games already played in 2026, Kalshi's price
+just before kickoff was compared with the sportsbooks' closing line. The typical difference was under 1 point, less
+than the 2.5 points it costs to buy. On who-wins and total contracts there was not one gap of 2 points in the whole
+season; on the "wins by" contracts there were 19, nearly all of them "the favourite wins by 10.5 or more", where
+GridSim's conversion and Kalshi differ a little every week. One single contract in 208 games reached the level this
+page rates, and it lost. Kalshi and the sportsbooks were exactly as accurate as each other. So do not expect this
+section to hand out bets. Its use is as a check: when GridSim's own number is far from Kalshi's, it is far from the
+whole betting market. If a real gap ever shows, it will most likely be for a few minutes around news, when one of the
+two has not caught up, and then nobody can say which one is stale.
+
 **How often GridSim looks.** One look at the sportsbooks reads the whole week's games and costs 3 of the 500 credits.
 GridSim looks about a day, 6 hours, 2 hours and 45 minutes before each kickoff time (games that start together share
 a look), and once a day in between: about 23 looks, 69 credits, in a normal week, so a month fits. If the credits

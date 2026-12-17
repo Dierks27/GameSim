@@ -255,6 +255,10 @@ books:
   strong_gap: 0.04             # a difference this big after fees (4 cents), plus the same allowances, is called strong
   # The model's own error allowance per kind of contract; a gap must clear it on top of min_gap.
   model_error: {moneyline: 0.01, spread: 0.02, total: 0.02}
+  # "TEAM wins by 10.5 or more" contracts: on the 2026 season the sportsbook-based number for them sat about 2.5
+  # cents above Kalshi every week, whoever was right, so they need a much bigger gap.
+  big_win_points: 10.5         # from this many points up a "wins by" contract counts as a big win
+  big_win_error: 0.05          # the error allowance for those contracts (5 cents instead of 2)
   timeout: 10                  # seconds to wait for The Odds API
 
 display:

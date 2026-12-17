@@ -404,6 +404,12 @@ def test_fair_yes_spread_total_and_who_wins(env):
     f = B.fair_yes(row("spread", "KC", 3.5), bk2, cfg=env)
     want = abs(B.spread_over(bk2["spread"]["mu_q75"], 3.5) - B.spread_over(bk2["spread"]["mu_q25"], 3.5)) / 2
     assert f["disp"] == pytest.approx(want) and 0 < f["disp"] < 0.02
+    # "wins by 10.5 or more": the ladder and Kalshi have a standing difference there, so the allowance is much larger
+    assert B.fair_yes(row("spread", "KC", 9.5), bk, cfg=env)["err"] == 0.02
+    far = B.fair_yes(row("spread", "KC", 10.5), bk, cfg=env)
+    assert far["ok"] and far["err"] == 0.05
+    assert B.fair_yes(row("spread", "DET", 7.5, "KC"), bk, cfg=env)["err"] == 0.02           # (the underdog by 7.5: as before)
+    assert B.fair_yes(row("spread", "KC", 13.5), bk, cfg=env.copy_with({"books.big_win_error": 0.0}))["err"] == 0.02
     assert B.fair_yes(row("moneyline", "GB"), bk, cfg=env)["p"] is None                      # not this game's team
     assert B.fair_yes(row("spread", "KC", 3.5), None)["p"] is None and B.fair_yes(row("spread", "KC", 3.5), {})["p"] is None
     assert B.fair_yes(row("spread", "KC", 3.5), {**bk, "rev": 0}, cfg=env)["p"] is None      # another table's numbers
@@ -994,7 +1000,8 @@ def test_books_settings_never_change_the_config_hash(env):
                "reserve_credits": 0, "marks_hours": {"full": [1]}, "manual_min_gap_minutes": 1, "min_books": 3,
                "max_market_age_minutes": 30, "pair_max_gap_minutes": 5, "display_max_age_hours": 2,
                "ml_spread_check": 0.05, "spread_range_points": 6.5, "max_main_spread": 7.5, "total_range_points": 5.5,
-               "min_gap": 0.03, "strong_gap": 0.06, "model_error": {"moneyline": 0.02}, "timeout": 3}
+               "min_gap": 0.03, "strong_gap": 0.06, "model_error": {"moneyline": 0.02}, "big_win_points": 14.5,
+               "big_win_error": 0.03, "timeout": 3}
     assert set(changes) == set(cfg.raw["books"])
     for k, v in changes.items():
         assert cfg.copy_with({f"books.{k}": v}).hash == cfg.hash, k
