@@ -636,7 +636,8 @@ class GameSim:
                 self.last_presnap_restart = True
             return
 
-        p_pass = self.pc.p_pass(self.teams[off], min(self.down, 4), self.togo, self.yl, diff, tb, self.pass_shift)
+        p_pass = self.pc.p_pass(self.teams[off], min(self.down, 4), self.togo, self.yl, diff, tb, self.pass_shift,
+                                opp=self.teams[dfn])
         call = "pass" if self.u() < p_pass else "run"
         self.run_play(call, diff, gsec, hsec, tb)
 

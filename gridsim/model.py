@@ -192,7 +192,7 @@ def build_model(cfg: Config, season: int, through_week: int | None = None, plays
     pools = build_outcome_pools(sc, teams, float(cfg.home_field["tilt"]), float(cfg.qb["backup_max_dropbacks"]))
     pc_src = tendency if cfg.data["garbage_time"].get("apply_to_playcall", True) else window
     pc_src = apply_regime_changes(pc_src, cfg)
-    playcall = build_playcall(pc_src, cfg)
+    playcall = build_playcall(pc_src, cfg, fourth=apply_regime_changes(tendency, cfg))
     presnap = build_presnap(tendency, cfg)
     score_effects = build_score_effects(tendency, cfg)
     clock = build_clock(window, cfg)

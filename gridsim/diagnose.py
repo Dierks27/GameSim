@@ -29,7 +29,7 @@ HINTS = {
     "pts_q3": "second-half opening: outcome pools / halftime kickoff",
     "pts_q4": "late-game management: garbage-time filter, milk/hurry tempo, defensive timeouts, onside logic",
     "plays": "clock model: runoff_scale, team pace (k_pace), incompletion/out-of-bounds stop rules",
-    "pass_rate": "play-call model: league P(pass) table (smoothing_m) and team PROE shrinkage (k_team_pass)",
+    "pass_rate": "play-call model: league P(pass) table (smoothing_m), team and defense offsets (k_team_pass, k_def_pass)",
     "ypa": "pass outcome pools: matchup blend w_off, team shrinkage k_outcome, QB pool k_qb",
     "ypc": "all rushes incl. QB scrambles: see ypc_designed (run pools) and scramble_rate (QB dropback pools / pass rate)",
     "ypc_designed": "designed-run outcome pools: w_off, k_outcome, team back-off levels, season_weights (league run-game drift)",

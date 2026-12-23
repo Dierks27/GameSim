@@ -21,7 +21,9 @@ def test_box_score_consistency(model_2025):
         assert (r.col("fgm", t) <= r.col("fga", t)).all()
         assert (r.col("comp", t) <= r.col("pass_att", t)).all()
     top = r.col("top", 0) + r.col("top", 1)
-    reg = top[(r.col("ot", 0) + r.col("ot", 1)) == 0]
+    tie = r.col("pts", 0) == r.col("pts", 1)             # a tie went through a full (possibly scoreless) overtime
+    assert np.allclose(top[tie], 4200, atol=1)
+    reg = top[((r.col("ot", 0) + r.col("ot", 1)) == 0) & ~tie]
     # possession time accounts for (nearly) the whole 60 minutes in regulation games
     assert np.median(reg) > 3500 and reg.max() <= 3600.5
 

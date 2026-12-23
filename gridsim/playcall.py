@@ -5,6 +5,7 @@ P(pass) on downs 1-3 (and on 4th-down go attempts):
   toward its parent cell (drop score -> drop time -> drop zone -> down only -> global), then
   a per-team logit offset = shrunk pass-rate-over-expected:
       offset_T = n/(n + k_team_pass) * [logit(observed rate) - logit(mean expected rate)]
+  and the same for the defense: how much more than that it is passed on (k_def_pass).
 
 4th down:
   P(go | dist, yardline bin, score, time) league (same smoothing) + shrunk team offset.
@@ -14,7 +15,7 @@ P(pass) on downs 1-3 (and on 4th-down go attempts):
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import polars as pl
 
@@ -103,15 +104,17 @@ class PlayCallModel:
     fg_by_yl: list[float]          # P(FG | not going for it), index yardline_100 0..100
     memo: dict
     pass_shift: float = 0.0        # global logit calibration of P(pass) (config playcall.pass_logit_shift)
+    def_pass_offset: dict[str, float] = field(default_factory=dict)   # how much more than expected a defense is passed on
 
-    def p_pass(self, team: str, down: int, togo: int, yl: int, diff: int, tb: int, shift: float | None = None) -> float:
+    def p_pass(self, team: str, down: int, togo: int, yl: int, diff: int, tb: int, shift: float | None = None,
+               opp: str | None = None) -> float:
         shift = self.pass_shift if shift is None else shift
-        key = (team, down, B.dist_b(togo), B.zone_b(yl), B.score_b(diff), tb, shift)
+        key = (team, down, B.dist_b(togo), B.zone_b(yl), B.score_b(diff), tb, shift, opp)
         v = self.memo.get(key)
         if v is None:
             vals = {"down": key[1], "dist_b": key[2], "zone_b": key[3], "score_b": key[4], "time_b": tb}
             base = lookup(self.pass_table, PASS_LEVELS, vals)
-            v = _sigmoid(_logit(base) + self.team_pass_offset.get(team, 0.0) + shift)
+            v = _sigmoid(_logit(base) + self.team_pass_offset.get(team, 0.0) + self.def_pass_offset.get(opp, 0.0) + shift)
             self.memo[key] = v
         return v
 
@@ -130,8 +133,8 @@ class PlayCallModel:
         return self.fg_by_yl[i]
 
 
-def _team_offsets(df: pl.DataFrame, target: str, expected: str, k: float) -> dict[str, float]:
-    agg = df.group_by("posteam").agg(
+def _team_offsets(df: pl.DataFrame, target: str, expected: str, k: float, by: str = "posteam") -> dict[str, float]:
+    agg = df.group_by(by).agg(
         (pl.col(target) * pl.col("w")).sum().alias("obs"), (pl.col(expected) * pl.col("w")).sum().alias("exp"),
         pl.col("w").sum().alias("n"))
     out = {}
@@ -140,18 +143,20 @@ def _team_offsets(df: pl.DataFrame, target: str, expected: str, k: float) -> dic
         if n <= 0:
             continue
         off = _logit(r["obs"] / n) - _logit(r["exp"] / n)
-        out[r["posteam"]] = round(n / (n + k) * off, 10)
+        out[r[by]] = round(n / (n + k) * off, 10)
     return out
 
 
-def build_playcall(plays: pl.DataFrame, cfg) -> PlayCallModel:
-    """plays: prepared + weighted ('w') + garbage-time filtered snaps."""
+def build_playcall(plays: pl.DataFrame, cfg, fourth: pl.DataFrame | None = None) -> PlayCallModel:
+    """plays: prepared + weighted ('w') snaps for the pass/run choice. fourth: the snaps the 4th-down decisions are
+    learned from (default: the same); garbage time stays out of those, because the engine already forces the
+    desperate 4th-down tries of a team that is far behind."""
     m = float(cfg.playcall["smoothing_m"])
-    sc = plays.filter(
+    snaps = lambda df: B.add_bucket_columns(df.filter(  # noqa: E731
         pl.col("down").is_not_null() & (pl.col("two_point_attempt").fill_null(0) == 0) & ~pl.col("presnap")
         & pl.col("yardline_100").is_not_null() & pl.col("posteam").is_not_null()
-    )
-    sc = B.add_bucket_columns(sc)
+    ))
+    sc = snaps(plays)
 
     # ---- pass/run on downs 1-3 and 4th-down go plays
     pr = sc.filter(pl.col("call").is_not_null()).with_columns(is_pass=(pl.col("call") == "pass").cast(pl.Float64))
@@ -159,9 +164,16 @@ def build_playcall(plays: pl.DataFrame, cfg) -> PlayCallModel:
     exp = [lookup(pass_table, PASS_LEVELS, r) for r in pr.select(["down", "dist_b", "zone_b", "score_b", "time_b"]).iter_rows(named=True)]
     pr = pr.with_columns(p_exp=pl.Series(exp))
     team_pass = _team_offsets(pr.filter(pl.col("down") <= 3), "is_pass", "p_exp", float(cfg.playcall["k_team_pass"]))
+    # what a defense is passed on beyond what the situation AND the offenses it met explain
+    def_pass, k_def = {}, float(cfg.playcall.get("k_def_pass", 0.0) or 0.0)
+    if k_def > 0:
+        p13 = pr.filter(pl.col("down") <= 3)
+        p13 = p13.with_columns(p_off=pl.Series([_sigmoid(_logit(e) + team_pass.get(t, 0.0)) for e, t in
+                                                zip(p13["p_exp"].to_list(), p13["posteam"].to_list())]))
+        def_pass = _team_offsets(p13, "is_pass", "p_off", k_def, by="defteam")
 
     # ---- 4th down decisions
-    f4 = sc.filter((pl.col("down") == 4) & (pl.col("play_type").is_in(["pass", "run", "punt", "field_goal", "no_play"])))
+    f4 = (sc if fourth is None else snaps(fourth)).filter((pl.col("down") == 4) & (pl.col("play_type").is_in(["pass", "run", "punt", "field_goal", "no_play"])))
     f4 = f4.with_columns(
         dec=pl.when(pl.col("play_type") == "punt").then(pl.lit("punt"))
         .when(pl.col("play_type") == "field_goal").then(pl.lit("fg"))
@@ -192,4 +204,4 @@ def build_playcall(plays: pl.DataFrame, cfg) -> PlayCallModel:
         prior = 1.0 if y <= 30 else (0.0 if y >= 45 else 1.0 - (y - 30) / 15)
         fg_by_yl[y] = round((s + 2 * prior) / (n + 2), 10)
     return PlayCallModel(pass_table, team_pass, go_table, team_go, fg_by_yl, {},
-                         float(cfg.playcall.get("pass_logit_shift", 0.0)))
+                         float(cfg.playcall.get("pass_logit_shift", 0.0)), def_pass)

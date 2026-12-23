@@ -126,7 +126,9 @@ HASH_EXCLUDE = {"backup", "resources", "watch", "display", "market_blend", "book
 # older code are not reused, and a tuning result found with an older model is not offered.
 #   2 (Nov 2026): goal-line / red-zone team pools, matchup tilt measured without per-game noise, kickoff rules for
 #                 seasons before 2023, players picked in a fixed order (same seed -> same sim).
-MODEL_REV = 2
+#   3 (Dec 2026): who passes and who runs is learned from all snaps, late decided games included (a team far ahead
+#                 runs the ball), and from the defense faced as well as the offense.
+MODEL_REV = 3
 
 
 def config_hash(raw: dict[str, Any]) -> str:

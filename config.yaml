@@ -8,11 +8,13 @@ data:
   season_weights: [1.0, 0.35]  # weight for target season, then 1, 2, ... seasons back (weighted sampling)
   week_decay: 1.0              # within the target season, a play k weeks before the cutoff gets weight decay^k
   include_postseason: true     # postseason plays from prior seasons are included (same weight as their season)
-  garbage_time:                # dropped from tendency (play call) and outcome pools only
+  garbage_time:                # late, decided games: dropped from the pools of play outcomes
     quarters: [4]
     wp_low: 0.05
     wp_high: 0.95
-    apply_to_playcall: true    # also drop garbage time from play-call tendencies (spec default)
+    # Also drop those snaps when learning who passes and who runs? No: a team far ahead runs the ball (48% passes),
+    # and without them the sim had it passing 58% of the time.
+    apply_to_playcall: false
 
 kickoff_rules:
   # Kickoff outcomes come only from seasons in the same rules era as the simulated season.
@@ -45,6 +47,7 @@ sim:
 playcall:
   smoothing_m: 25              # hierarchical additive smoothing strength for league P(pass) cells
   k_team_pass: 300             # shrinkage of team pass-rate-over-expected offsets (plays)
+  k_def_pass: 300              # the same for how much more than expected a defense is passed on (0 = off)
   k_team_4th: 60               # shrinkage of team 4th-down aggressiveness offsets (4th downs)
   fg_min_make_prob: 0.30       # never attempt a FG with lower kicker-specific make probability
   pass_logit_shift: 0.0        # global calibration of P(pass) in logit units (diagnose: pass_rate bias)
