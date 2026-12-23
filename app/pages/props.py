@@ -25,6 +25,9 @@ DEFAULT_STAT = {"QB": "pass_yds", "RB": "rush_yds", "FB": "rush_yds", "WR": "rec
 
 common.page_header("Player props", "Per-sim distribution of any player stat. Move the line: over / under is counted "
                                    "from the stored simulations, no re-sim.")
+st.caption("How good are these numbers? On 118 games of 2026 (32,000 Kalshi player contracts) Kalshi's price was closer "
+           "to what happened than GridSim's chance for every one of the 11 stats checked, and the sides GridSim liked "
+           "lost money after fees. Use this page to look at a player, not to find a price that is wrong.")
 g = common.pick_game("props")
 H, A = g["home"], g["away"]
 req = common.make_request(H, A, g["season"], g["week"], {**s, "players": True}, neutral=g["neutral"], playoff=g["playoff"])

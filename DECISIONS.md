@@ -1075,3 +1075,22 @@ Bias: pass attempts +0.45 → +0.05 a game, designed runs −1.03 → −0.75, r
 games, a small excess from the situations simulated, and a definition difference (credited rushing yards against yards
 gained) of about 0.03 each to 0.07. Total rushing yards are right.
 
+## Player props against Kalshi's prices: no (2026-12-23)
+
+Kalshi's public prices at kickoff for 118 games (weeks 7–15 of 2026, those not yet in its archive), contracts with at
+least 500 traded in total, bid-ask of 6 cents or less and a middle price of 5–95: 32,117 contracts, 426 players, 11
+stats. GridSim (model 3, learning on, 1,500 sims) replayed walk-forward in its best case: real inactives and the real
+starting quarterback, dated depth charts. Results recomputed from the play-by-play agree with Kalshi's settlement on
+99.98% or more. Errors clustered by game.
+
+- Brier: Kalshi 0.1822, GridSim 0.1974 (+0.0153 ± 0.0014 worse); Kalshi is ahead for every stat. Worst: rush attempts
+  (+0.068), rushing yards (+0.023), receptions (+0.015). Nearly level: anytime touchdown (+0.003), passing yards (+0.004).
+- Weight of GridSim's disagreement: +0.01 ± 0.04. With GridSim re-scaled freely (so its biases do not count against it)
+  its coefficient next to Kalshi's is +0.04 ± 0.04. Passing yards +0.30 ± 0.15 is the largest of 11 looked at: not
+  evidence.
+- Buying every side rated 5 points above its cost: 15,284 sides, −2.4 ± 0.8 cents each. A blend fitted on the other
+  weeks breaks even (0.0 ± 1.4 cents), which is no edge.
+- Model 3 against model 2 on the same players: quarterback attempts miss 6.68 → 6.54 (−0.14 ± 0.07), running-back
+  rushing yards 26.3 → 25.9 (−0.40 ± 0.12), receivers' yards +0.19 ± 0.08 worse; Brier against the props 0.1981 → 0.1974.
+- Known weakness, not fixed: usage is spread too thin (backs expected to carry the ball 5+ times: 10.6 simulated, 12.8
+  real). Fixing it would improve the player lines; the free re-scaling above says it would not produce an edge.

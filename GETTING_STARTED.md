@@ -253,6 +253,11 @@ A parlay pays only when every leg wins.
 Pick a game, a team, a player and a stat (passing yards, receiving yards, receptions, rushing yards, touchdowns…);
 press **Simulate with players** if asked. Move the line slider and the over/under percentage updates immediately.
 
+**These numbers do not beat Kalshi's prices.** Checked on 118 games of 2026 and 32,000 player contracts, with GridSim
+given the real inactive lists: Kalshi's price was closer to the result for all 11 stats, and buying the sides GridSim
+rated at least 5 points above their cost lost 2.4 points a contract. Its best-known weakness is the workload of the main
+running back, which it sets too low.
+
 ### What-if & Live
 - **What-if:** the same game with and without a player (or with a different QB), and who picks up his touches.
 - **Live:** enter the score, quarter, clock, down, distance and field position of a game in progress and simulate
@@ -498,7 +503,7 @@ Gaps never reach your phone: the phone alerts are GridSim's own signals only.
   **Extract All…** → type exactly the same place as the first time (**`C:\GridSim`** — not the GameSim-… folder
   inside it) → **Extract** → choose **Replace the files in the destination**. Then double-click **Setup GridSim** once.
 
-**Which version do I have?** Look at the bottom of the left-hand menu in GridSim: *GridSim version 2026.12.18 · …*
+**Which version do I have?** Look at the bottom of the left-hand menu in GridSim: *GridSim version 2026.12.23 · …*
 The version is the date the update was released, so after an update it shows a newer date. The same line is the
 first thing in the black Start GridSim window.
 
