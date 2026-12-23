@@ -29,8 +29,8 @@ Every default and modeling choice, with the reason. Tunables live in `config.yam
 * **FG / XP / 2PT** use 3 prior seasons with weights 0.8^k: kicking rates need more data than one season gives
   and change slowly.
 * **Garbage time** (Q4, offense wp < 0.05 or > 0.95) removed from outcome pools and play-call tendencies (spec).
-  Kept for clock and special-teams pools. Measured effect of also filtering play calling: pass rate +2.5% vs +1.8%
-  without, points unchanged — kept the spec default, configurable via `garbage_time.apply_to_playcall`.
+  Kept for clock and special-teams pools and, since model 3 (December 2026), for the pass/run choice: without
+  those snaps a team far ahead kept throwing (see *Play-calling: learning from the check-up's misses*).
 * **Cache:** `data/cache/pbp_<season>.parquet`, `schedules.parquet`. Completed seasons never re-download; the
   current season re-downloads when older than 12 h. On network failure the stale cache is used with a warning.
 * **End spot of every play comes from the next snap** (penalty enforcement, fumble recoveries, returns are all in
@@ -1031,4 +1031,47 @@ see. One season. Quotes, not the size on offer.
 **What it means for the feature.** Near kickoff the two markets are one price: expect about one alert a season, and
 read it as "look at this", not as an edge. The comparison earns its place as a check: when GridSim's simulation
 disagrees with Kalshi by 5¢, it is disagreeing with the whole betting market, not finding a soft spot.
+
+## Play-calling: learning from the check-up's misses (2026-12-23)
+
+**Request:** "Now if the Sim itself would be as smart and figure out where it's missing, like how many plays and
+such like it does now, but doesn't do anything with the info." The check-up's components were replayed on all 1,311
+games of 2022–2026 (400 sims, walk-forward, no learning step) and asked three things.
+
+**1. Do the misses persist?** League-wide, yes: pass share +1.4 points, yards per run +0.22, yards per attempt −0.15,
+each with the same sign in five of five seasons. By team: pass share (offense and defense, slope of the next miss on
+the shrunk earlier ones 0.48 ± 0.09 and 0.47 ± 0.09), sack rate, yards per attempt, third downs, punts. Not number of
+plays, turnovers, penalties, time of possession.
+
+**2. Would correcting them per team help the scores, on top of the learning step?** No. Margin: all details together
+change the miss by −0.03 ± 0.02 points; totals get worse (+0.03 ± 0.02, or +0.19 ± 0.06 less shrunk). The final score
+already carries what those misses cost. Grading teams on how they played (EPA, with or without turnovers and decided
+snaps) instead of the final score is no better either (Brier +0.0001 to +0.0016 against the shipped rule).
+
+**3. Where does the pass share come from?** From one place: leading by 17 or more, the sim passed on 58% of the snaps,
+real teams on 48%. Those snaps are mostly "garbage time", which was dropped before the pass/run table was built.
+
+**Change (`MODEL_REV = 3`):** `garbage_time.apply_to_playcall: false`, and a defense offset for the pass rate
+(`playcall.k_def_pass: 300`), estimated after the offenses it met. Fourth-down decisions stay on the filtered snaps:
+with the late ones the sim tried 0.17 too many per team and game (the engine forces the desperate tries already).
+
+Walk-forward log loss of the real pass/run call, 71,203 plays: −8.0 per 1,000 plays with both, better in five of five
+seasons (−7.5 from the snaps, −0.4 from the defense). Shrinking the offense offset less (k 100 or 50) adds nothing
+worth having.
+
+Full replays, same seeds, against model 2:
+
+| | change | by season 2022–26 |
+|---|---|---|
+| miss on the total | −0.063 ± 0.027 | −0.02 −0.12 −0.06 +0.01 −0.14 |
+| squared distance to the closing total | −0.82 ± 0.17 | better in all five |
+| miss on the margin | +0.019 ± 0.026 | mixed |
+| log loss | 0.000 ± 0.002 | mixed |
+
+Bias: pass attempts +0.45 → +0.05 a game, designed runs −1.03 → −0.75, rushing yards −0.9 → +0.4, total points
++0.63 → +0.33.
+
+**Left alone:** yards per run stay 0.2 high. No single cause: last season's plays (0.09 in 2023), snaps of decided
+games, a small excess from the situations simulated, and a definition difference (credited rushing yards against yards
+gained) of about 0.03 each to 0.07. Total rushing yards are right.
 
