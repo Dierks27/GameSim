@@ -65,10 +65,13 @@ class KickingModel:
     onside_rate_fallback: float
     tb_yl: int
     lz_tb_yl: int
+    fg_long_from: float = 57.0
+    fg_long_slope: float = 0.19
 
     def p_fg(self, dist: float, kicker: str | None) -> float:
-        d = dist / 10.0
+        d = min(dist, self.fg_long_from) / 10.0
         x = self.fg_beta[0] + self.fg_beta[1] * d + self.fg_beta[2] * d * d
+        x -= self.fg_long_slope * max(dist - self.fg_long_from, 0.0)
         x += self.kicker_offset.get(kicker, 0.0) if kicker else 0.0
         return 1.0 / (1.0 + math.exp(-x))
 
@@ -183,4 +186,5 @@ def build_kicking(plays: pl.DataFrame, fg_plays: pl.DataFrame, ko_plays: pl.Data
                    for r in onside.select(["rec_yl", "kick_retained", "ret_td", "kick_td", "el"]).iter_rows()]
 
     return KickingModel(beta, kicker_offset, team_kicker, team_kicker_name, xp_rate, two_pt, block_share,
-                        punt_bins, punt_team_offset, ko_rows, ko_team_offset, onside_rows, 0.10, tb_yl, lz_yl)
+                        punt_bins, punt_team_offset, ko_rows, ko_team_offset, onside_rows, 0.10, tb_yl, lz_yl,
+                        float(kcfg.get("fg_long_from", 57.0)), float(kcfg.get("fg_long_slope", 0.19)))

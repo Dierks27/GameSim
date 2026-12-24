@@ -20,7 +20,6 @@ Network: only _http_get, only GET, only site.api.espn.com.
 from __future__ import annotations
 
 import copy
-import datetime as dt
 import gzip
 import json
 import math
@@ -106,11 +105,12 @@ def _normal(text: str | None) -> str:
     t = re.sub(r"\((?:\d{0,2}:\d\d|[^()]*(?:Shotgun|No Huddle|formation)[^()]*)\)\s*", "", t)
     t = re.sub(r"(?:[A-Z]\w{0,3}\.[\w'’\-. ]+?|[\d, ]+) reported in as eligible\.\s*|Direct snap to [^ ]+?\.\s+", "", t)
     t = re.sub(r"\s*\*\* Injury Update:.*?(?:game|\.)\.?(?=\s|$)|\s*[A-Z]{2,3}-[^ ]+(?: [A-Z][\w.]+)? was injured during the play\.", "", t)
-    t = re.sub(r"\s*The Replay Official reviewed .*?(?:stands|confirmed|Upheld)\.(?: The ruling on the field stands\.)?"
-               r"|\s*The player down by contact was assisted by replay\.", "", t)
+    t = re.sub(r"\s*(?:The Replay Official reviewed|(?:[A-Z][\w.]+ ){1,3}challenged) .*?(?:stands|confirmed|Upheld)\."
+               r"(?: The ruling on the field stands\.)?(?: \(Timeout #\d\.\))?"
+               r"|\s*The [a-z ]+ was assisted by replay\.|\s*\(Virtual Measurement\)\.?|\s*\(didn't try to advance\)", "", t)
     t = re.sub(r"([.\])])(?=(?:PENALTY|Penalty) on)", r"\1 ", t)
     t = _RE_ALIAS.sub(lambda m: ALIAS[m[1]], t)
-    return re.sub(r"\s+", " ", t).strip()
+    return re.sub(r"\s+", " ", t).strip() or re.sub(r"\s+", " ", text or "").strip()     # (a row that is only a review)
 
 
 def _split(t: str) -> tuple[str, str, str]:
@@ -269,7 +269,8 @@ def _read(p: dict, text: str, home: str, air: float | None = None, yac: float | 
     elif kind == "interception":
         m = re.search(r"INTERCEPTED by .*? (?:at|in) (?:(end zone)|" + SPOT + ")", main, re.I)
         w = re.search(r"\b(short|deep)\b", main)
-        xc = (50 + 53.0 * d if m[1] else at(m, 2)) if m else x0 + d * (air if air is not None else _air_guess(bool(w) and w[1] == "deep", None))
+        thrown = air if air is not None else _air_guess(bool(w) and w[1] == "deep", None)
+        xc = (50 + 53.0 * d if m[1] else at(m, 2)) if m else x0 + d * thrown
         x1 = xc if touchback else stop
         p["_stay"] = touchback
     elif kind == "fumble":
@@ -352,7 +353,8 @@ def _blank(**kw) -> dict:
 
 
 def _period_text(q: int) -> str:
-    return {1: "End of the 1st quarter", 2: "Halftime", 3: "End of the 3rd quarter", 4: "End of regulation"}.get(q, "End of the overtime period")
+    return {1: "End of the 1st quarter", 2: "Halftime", 3: "End of the 3rd quarter",
+            4: "End of regulation"}.get(q, "End of the overtime period")
 
 
 def _xp(points: int, text: str) -> str | None:
@@ -686,7 +688,8 @@ def _espn_play(pid: str, r: dict, ids: dict, ab: dict, plays: list[dict]) -> dic
         p.update(kind="timeout", who=who, text="Two-minute warning" if tid == "75" else f"Timeout, {_team(who)['name']}" if who else text)
         return p
     # a try that comes as a play of its own (the defense's two points always do)
-    if (tid in ("15", "16", "57", "61", "62") or re.match(r"(?:TWO-POINT|" + NAME + " extra point)", _normal(text))) and "TOUCHDOWN" not in text:
+    if "TOUCHDOWN" not in text and (tid in ("15", "16", "57", "61", "62")
+                                    or re.match(r"(?:TWO-POINT|" + NAME + " extra point)", _normal(text))):
         i = next((i for i in range(len(plays) - 1, max(-1, len(plays) - 6), -1) if plays[i]["td"]), None)
         if i is not None and "No Play" not in text:
             t = plays[i]
@@ -927,7 +930,8 @@ class TapeSim(GameSim):
         elif delta(PENS) or delta(PENS, 1 - off):
             t = off if delta(PENS) else 1 - off
             yds = int(delta(PENY, t))
-            self._done("penalty", f"Flag before the snap on {self._the(t)}, {yds} yard{'s' * (yds != 1)}", self.x(off, self.yl), who=self.teams[t])
+            self._done("penalty", f"Flag before the snap on {self._the(t)}, {yds} yard{'s' * (yds != 1)}",
+                       self.x(off, self.yl), who=self.teams[t])
         else:                                              # the clock ran out before the snap
             self._c = None
             if self._late:
@@ -967,9 +971,10 @@ class TapeSim(GameSim):
             tback = p_end <= 0 and c["td"] is None
             x1 = xo(min(yl - air, -3.0)) if tback else xo(p_end) if lost else xo(self.yl)
             xc = x1 if tback else xc
-            tail = " and returned" if c["td"] is not None else " in the end zone, touchback" if tback else f" {'at' if 0 < xc < 100 else 'in'} {self._spot(xc)}"
-            self._done("interception", f"{qb}'s pass{f' for {man}' if man else ''} is intercepted by {self._the(1 - off)}{tail}", x1, xc, side,
-                       who=qb, turnover=bool(lost))
+            tail = (" and returned" if c["td"] is not None else " in the end zone, touchback" if tback
+                    else f" {'at' if 0 < xc < 100 else 'in'} {self._spot(xc)}")
+            self._done("interception", f"{qb}'s pass{f' for {man}' if man else ''} is intercepted by {self._the(1 - off)}{tail}",
+                       x1, xc, side, who=qb, turnover=bool(lost))
             return
         if lost:
             fell = max(own, -(99 - yl)) if kind in (K_COMP, K_RUN, K_SCR) else R["yards"][rid] if kind == K_SACK else 0
@@ -1013,7 +1018,8 @@ class TapeSim(GameSim):
             self._done("kickoff", f"{k} kicks off and {self._the(c['td'])} take it all the way", xc, xc, who=k,
                        turnover=c["td"] == kicking, scrimmage=False)
         elif onside:
-            self._done("kickoff", f"{k} tries an onside kick, {self._the(kicking if retained else rec)} have it", end, end, who=k, scrimmage=False)
+            self._done("kickoff", f"{k} tries an onside kick, {self._the(kicking if retained else rec)} have it", end, end,
+                       who=k, scrimmage=False)
         elif rec_yl == 100 - self.kk.tb_yl and not retained and (el <= 0 or self._hash("tb") % 2):
             xc = self.x(rec, 105)
             self._done("kickoff", f"{k} kicks off, touchback", xc, xc, who=k, scrimmage=False)
@@ -1030,10 +1036,11 @@ class TapeSim(GameSim):
         mine = _team(self.teams[off])["name"]
         if c["td"] is not None:
             land = max(yl - 45, 6) if c["td"] != off else max(yl - 40, 2)
-            self._done("punt", f"The {mine} punt and {self._the(c['td'])} take it to the end zone", 0, self.x(off, land), who=self.teams[off],
-                       turnover=c["td"] == off)
+            self._done("punt", f"The {mine} punt and {self._the(c['td'])} take it to the end zone", 0, self.x(off, land),
+                       who=self.teams[off], turnover=c["td"] == off)
         elif r.retained:
-            self._done("punt", f"The {mine} punt and keep the ball", self.x(off, self.yl), self.x(off, self.yl), who=self.teams[off], turnover=True)
+            self._done("punt", f"The {mine} punt and keep the ball", self.x(off, self.yl), self.x(off, self.yl),
+                       who=self.teams[off], turnover=True)
         elif r.touchback or land <= 0:
             self._done("punt", f"The {mine} punt into the end zone, touchback", self.x(off, -3), self.x(off, -3), who=self.teams[off])
         else:
@@ -1041,8 +1048,10 @@ class TapeSim(GameSim):
             end = 100 - self.yl if not self.over else end
             h = self._hash("punt")
             run = 0 if h % 5 < 2 else min(1 + h // 7 % 12, max(end - 3, 0))      # two in five are not returned
-            tail = f", returned {run} yard{'s' * (run != 1)} to {self._spot(self.x(off, end))}" if run else f" to {self._spot(self.x(off, end))}, no return"
-            self._done("punt", f"The {mine} punt {int(max(yl - end + run, 0))} yards{tail}", self.x(off, end), self.x(off, end - run), who=self.teams[off])
+            at = self._spot(self.x(off, end))
+            tail = f", returned {run} yard{'s' * (run != 1)} to {at}" if run else f" to {at}, no return"
+            self._done("punt", f"The {mine} punt {int(max(yl - end + run, 0))} yards{tail}", self.x(off, end), self.x(off, end - run),
+                       who=self.teams[off])
 
     def field_goal(self):
         c = self._begin()
@@ -1070,7 +1079,8 @@ def sim_setup(cfg: Config, season: int, week: int | None, home: str, away: str, 
     from .travel import edge as travel_edge
     game = game or api.schedule_game(cfg, season, home, away, week)
     model = api.get_model(cfg, season, None)
-    avail = build_availability(cfg, season, home, away, model, week=(game or {}).get("week") or week, game_date=(game or {}).get("gameday"))
+    avail = build_availability(cfg, season, home, away, model, week=(game or {}).get("week") or week,
+                               game_date=(game or {}).get("gameday"))
     onoff = None
     if float(cfg.players.get("onoff_strength", 0.0)) > 0:
         wts = D.season_weights(season, cfg)

@@ -53,6 +53,8 @@ playcall:
   pass_logit_shift: 0.0        # global calibration of P(pass) in logit units (diagnose: pass_rate bias)
 
 kicking:
+  fg_long_from: 57             # from here on a field goal gets harder by a fixed amount per yard: the fitted curve bends
+  fg_long_slope: 0.19          # back up where there are hardly any kicks (log-odds per yard; 319 kicks of 57+, 2019-2026)
   k_kicker: 15                 # prior information (in logit-Fisher units) for kicker offsets; larger = shrink harder
   fg_seasons_back: 3           # FG/XP/2pt league models use more seasons for stability
   k_punter: 60                 # punts; shrinkage of punting team net-yard offset

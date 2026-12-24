@@ -192,6 +192,16 @@ def test_gridsim_always_has_something_to_say(cfg):
             assert 10 < len(line) < 140 and "--" not in line and line == pk.banter(t, next(p for p in t["players"] if p["id"] == a))
 
 
+def test_gridsim_only_claims_to_disagree_when_it_does(cfg):
+    me = pk.add_player(cfg, "Me")["id"]
+    g = game("HOU", "PHI")
+    pk.pick(cfg, me, g, "PHI", ch(.7, .6), NOW)
+    line = lambda: pk.banter(t := pk.score(pk.load(cfg), [g], 2026), next(p for p in t["players"] if p["id"] == me))  # noqa: E731
+    assert "agree" not in line()
+    pk.pick(cfg, me, g, "HOU", ch(.7, .6), NOW)
+    assert "agree" in line()
+
+
 def test_an_unreadable_file_is_never_written_over(cfg):
     pk.add_player(cfg, "Me")
     pk.path(cfg).write_text("{ half a file", encoding="utf-8")

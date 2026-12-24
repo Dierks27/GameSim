@@ -128,7 +128,9 @@ HASH_EXCLUDE = {"backup", "resources", "watch", "display", "market_blend", "book
 #                 seasons before 2023, players picked in a fixed order (same seed -> same sim).
 #   3 (Dec 2026): who passes and who runs is learned from all snaps, late decided games included (a team far ahead
 #                 runs the ball), and from the defense faced as well as the offense.
-MODEL_REV = 3
+#   4 (Dec 2026): a field goal keeps getting harder beyond 57 yards (the fitted curve turned back up, so kickers
+#                 tried and made kicks from 70+).
+MODEL_REV = 4
 
 
 def config_hash(raw: dict[str, Any]) -> str:

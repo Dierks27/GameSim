@@ -37,3 +37,12 @@ def test_ties_only_after_overtime(model_2025):
 def test_playoff_no_ties(model_2025):
     r = simulate(model_2025, "PHI", "WAS", 300, seed=11, playoff=True)
     assert (r.col("pts", 0) != r.col("pts", 1)).all()
+
+
+def test_long_field_goals_keep_getting_harder(model_2025):
+    """The fitted curve turns back up past the longest real kicks; a kicker must not get better from 80 yards."""
+    k = model_2025.kicking
+    for kicker in [None, *k.team_kicker.values()]:
+        p = [k.p_fg(d, kicker) for d in range(45, 117)]
+        assert all(b < a for a, b in zip(p, p[1:]))
+        assert k.p_fg(60, kicker) < .62 and k.p_fg(66, kicker) < .35 and k.p_fg(72, kicker) < .15 and k.p_fg(80, kicker) < .04
