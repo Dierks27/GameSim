@@ -221,8 +221,8 @@ change or stop one day, and then replays and simulated games still work.
 Pick the winners before kickoff and see if you can beat GridSim and the betting market over the season. Type a name, pick
 a badge, and tap the team you think wins. A long shot is worth more: an 80% favorite 12 points, a coin flip 20, a 20%
 long shot 50. A wrong pick costs nothing. Once a week press **💥 Double it** on your best pick and it counts twice. You
-can change your mind until the game kicks off. GridSim's pick stays hidden until you have made yours. **Add a player** lets
-family and friends play on the same PC. Results, streaks and trophies fill in by themselves once GridSim has the final
+can change your mind until the game kicks off. GridSim's pick stays hidden until you have made yours. Under **Players**
+you add family and friends (or rename and remove them); everybody taps their own name before picking. Results, streaks and trophies fill in by themselves once GridSim has the final
 scores.
 
 ### This Week

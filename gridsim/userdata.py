@@ -282,7 +282,7 @@ def has_data(d: Path | None = None) -> bool:
     if any((d / "predictions").rglob("*.json")) if (d / "predictions").is_dir() else False:
         return True
     return any((d / f).exists() for f in ("signals/ledger.csv", "signals/graded.csv", "predictions/scorecard.csv",
-                                           "config.local.yaml"))
+                                           "config.local.yaml", GAME_FILE))
 
 
 def _ledger_rows(led: Path) -> int:
@@ -312,11 +312,12 @@ def counts(d: Path | None = None) -> dict:
 # What a backup holds, so a later check can tell exactly what is missing (not just "fewer"). Only things GridSim
 # never deletes are checked: frozen predictions, Kalshi price snapshots, tuning / check-up / backtest runs, and the
 # rows of the append-only record files. Lineup files, settings and .env can be changed or removed on purpose.
+GAME_FILE = "game/pickem.json"          # Beat GridSim: not rows, but players and picks (pickem.inventory)
 INVENTORY_DIRS = ("predictions", "signals/snapshots", "tuning", "backtests", "diagnose")
 ROW_FILES = {"signals/ledger.csv": "ts_utc", "signals/graded.csv": "ts_utc", "signals/gaps.csv": "ts_utc",
              "signals/gaps_graded.csv": "ts_utc", "predictions/scorecard.csv": "game_id",
              "predictions/scorecard_reconstructed.csv": "game_id", "predictions/scorecard_by_lockin.csv": "pred_file",
-             "tuning/history.csv": "promoted_at", "positions/alerts.csv": "ts_utc"}
+             "tuning/history.csv": "promoted_at", "positions/alerts.csv": "ts_utc", GAME_FILE: "players and picks"}
 _INV_SKIP = {"gui_tune.log", "gui_tune.pid"}
 
 
@@ -347,6 +348,12 @@ def _row_stats_lines(rel: str, lines) -> dict:
     """`lines`: an open text file or any iterator of CSV lines (read as a stream: the ledger grows by megabytes a day)."""
     from collections import Counter
     col = ROW_FILES[rel]
+    if rel == GAME_FILE:
+        from . import pickem
+        try:
+            return {"keys": pickem.inventory(json.loads("".join(lines)))}
+        except (ValueError, TypeError, KeyError, AttributeError):
+            return {}                                   # a damaged file holds nothing: what a backup has is "missing"
     try:
         if col == "game_id":
             return {"games": sorted(set(_col_values(lines, "game_id")) - {""})}
@@ -411,7 +418,8 @@ def missing_from(info: dict, cur: dict, cur_counts: dict) -> list[str]:
              "signals/gaps.csv": "sportsbook comparison records", "signals/gaps_graded.csv": "graded sportsbook comparisons",
              "predictions/scorecard.csv": "graded games", "predictions/scorecard_reconstructed.csv":
              "graded reconstructed games", "predictions/scorecard_by_lockin.csv": "graded lock-ins",
-             "tuning/history.csv": "tuning history rows", "positions/alerts.csv": "position alerts"}
+             "tuning/history.csv": "tuning history rows", "positions/alerts.csv": "position alerts",
+             GAME_FILE: "players and picks of Beat GridSim"}
     for rel, st in (inv.get("rows") or {}).items():
         have = cur["rows"].get(rel, {})
         if "games" in st:
@@ -1068,8 +1076,17 @@ def _merge_pickem(f: Path, t: Path, rep: dict) -> None:
         rep["added"] += 1
         return
     with file_lock(t):
-        cur = json.loads(t.read_text(encoding="utf-8"))
-        doc, n = pickem.merge(cur, src)
+        try:
+            cur = json.loads(t.read_text(encoding="utf-8"))
+            doc, n = pickem.merge(cur, src)
+        except (ValueError, TypeError, KeyError, AttributeError):      # yours is damaged: set it aside, take this one
+            pickem.merge(pickem.empty(), src)                          # (which must itself be a readable game)
+            aside = t.with_name(f"{t.name}.damaged-{dt.datetime.now():%Y%m%d-%H%M%S}")
+            os.replace(t, aside)
+            shutil.copy2(f, t)
+            rep["added"] += 1
+            rep["notes"].append(f"Beat GridSim: your file was damaged and is set aside as {aside.name}; the other one is used")
+            return
         if n:
             _atomic_write(t, json.dumps(doc, indent=1, ensure_ascii=False))
     rep["records added"] += n

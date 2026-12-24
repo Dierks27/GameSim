@@ -1107,3 +1107,15 @@ starting quarterback, dated depth charts. Results recomputed from the play-by-pl
 - **Live feed:** ESPN's public JSON (the one behind its own scoreboard). No key, but undocumented: it may change, so
   it is asked at most every 8 seconds, and every failure leaves replays and simulated games working.
 - No logos, only team names and colors.
+
+## Long field goals (2026-12-24, `MODEL_REV = 4`)
+
+Found by watching simulated games: made kicks from 70+ yards. The make chance is a fitted quadratic in distance, and with
+hardly any kicks beyond 60 it bends back up (league curve: 58% at 60, 45% at 70, 39% at 78, 43% at 100). About 0.2 such
+tries a game were simulated; since 2019 there were 4 real ones of 69+ yards in eight seasons, none made.
+
+- **Change:** the fitted curve up to 57 yards, then 0.19 off the log-odds per yard. The slope is a fit on the 319 kicks of
+  57+ yards from 2019 to 2026 (0.19 ± 0.05; 0.17 and 0.22 when started at 56 and 58).
+- **Replay of 2026, weeks 1-15** (224 games, 400 sims, same seed, learning off): simulated totals −0.35 ± 0.06 a game; squared distance to the closing
+  total 12.1 → 11.0 (−1.1 ± 0.4); against the results nothing measurable (miss +0.07 ± 0.06, CRPS margin −0.01 ± 0.04, Brier −0.001 ± 0.002).
+  Kept because the old kicks cannot happen, not because it predicts better.

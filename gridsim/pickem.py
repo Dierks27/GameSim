@@ -13,8 +13,10 @@ Everything is one small file, game/pickem.json in the data folder:
 {"players": [{"id", "name", "icon"}],
  "picks":   {game_id: {player_id: {"team", "p", "points", "at"}}},
  "doubles": {"2026-16": {player_id: game_id}},
- "bots":    {game_id: {"season", "week", "home", "away", "p_mkt", "p_sim", "at"}},
- "seen":    {player_id: [game_id, ...]}}          (results already shown to that player)
+ "bots":    {game_id: {"season", "week", "home", "away", "p_mkt", "p_sim", "ko", "at"}},     (ko: kickoff)
+ "bot_doubles": {"2026-16": {"gridsim": game_id, "market": game_id}},
+ "seen":    {player_id: [game_id, ...]},          (results already shown to that player)
+ "removed": [player_id, ...]}                     (players taken out on purpose: a restored backup leaves them out)
 """
 from __future__ import annotations
 
@@ -43,7 +45,7 @@ def path(cfg: Config) -> Path:
 
 
 def empty() -> dict:
-    return {"players": [], "picks": {}, "doubles": {}, "bots": {}, "seen": {}}
+    return {"players": [], "picks": {}, "doubles": {}, "bots": {}, "bot_doubles": {}, "seen": {}, "removed": []}
 
 
 class Unreadable(RuntimeError):
@@ -132,6 +134,10 @@ def sim_chance(cfg: Config, game: dict) -> float | None:
                 break
             except (OSError, ValueError):
                 continue
+    return _p_home(s)
+
+
+def _p_home(s: dict | None) -> float | None:
     try:
         w = s["win"]
         return float(w["home"]["p"]) + 0.5 * float((w.get("tie") or {}).get("p") or 0.0)
@@ -156,18 +162,43 @@ def started(game: dict, now: dt.datetime | None = None) -> bool:
 
 # ---- playing --------------------------------------------------------------------------------------------------------
 
-def add_player(cfg: Config, name: str, icon: str | None = None) -> dict:
+def _free_name(doc: dict, name: str, but: str | None = None) -> str:
     name = " ".join(str(name or "").split())[:MAX_NAME].strip()
     if not name:
         raise ValueError("Type a name first.")
+    if name.casefold() in {p["name"].casefold() for p in [*doc["players"], *BOTS.values()] if p["id"] != but}:
+        raise ValueError(f"There is already a player called {name}.")
+    return name
 
+
+def rename_player(cfg: Config, player: str, name: str) -> None:
     def fn(doc):
+        p = next((p for p in doc["players"] if p["id"] == player), None)
+        if p is None:
+            raise ValueError("That player is not in the game.")
+        p["name"] = _free_name(doc, name, but=player)
+    _change(cfg, fn)
+
+
+def remove_player(cfg: Config, player: str) -> None:
+    """Take a player and all their picks out of the game, for good."""
+    def fn(doc):
+        doc["players"] = [p for p in doc["players"] if p["id"] != player]
+        doc["picks"] = {g: left for g, x in doc["picks"].items() if (left := {k: v for k, v in x.items() if k != player})}
+        for d in doc["doubles"].values():
+            d.pop(player, None)
+        doc["seen"].pop(player, None)
+        doc["removed"] = sorted({*doc["removed"], player})
+    _change(cfg, fn)
+
+
+def add_player(cfg: Config, name: str, icon: str | None = None) -> dict:
+    def fn(doc):
+        nm = _free_name(doc, name)
         if len(doc["players"]) >= MAX_PLAYERS:
             raise ValueError(f"The table is full ({MAX_PLAYERS} players).")
-        if name.casefold() in {p["name"].casefold() for p in doc["players"]} | {b["name"].casefold() for b in BOTS.values()}:
-            raise ValueError(f"There is already a player called {name}.")
         used = {p.get("icon") for p in doc["players"]}
-        pl = {"id": uuid.uuid4().hex[:8], "name": name,
+        pl = {"id": uuid.uuid4().hex[:8], "name": nm,
               "icon": icon or next((i for i in ICONS if i not in used), ICONS[0])}
         doc["players"].append(pl)
         return pl
@@ -181,21 +212,89 @@ def _record(doc: dict, game: dict, ch: dict, now: dt.datetime) -> bool:
     # a chance that cannot be told right now (sims being redone after new data) keeps the last one
     new = {"p_mkt": r(ch.get("mkt")) if ch.get("mkt") is not None else old.get("p_mkt"),
            "p_sim": r(ch.get("sim")) if ch.get("sim") is not None else old.get("p_sim")}
-    if old and old.get("p_mkt") == new["p_mkt"] and old.get("p_sim") == new["p_sim"]:
+    new["ko"] = _kickoff(game)
+    if old and all(old.get(k) == v for k, v in new.items()):
         return False
     doc["bots"][game["game_id"]] = {"season": int(game["season"]), "week": int(game["week"]), "home": game["home_team"],
                                     "away": game["away_team"], **new, "at": now.isoformat(timespec="seconds")}
     return True
 
 
+def _kickoff(game: dict) -> str | None:
+    from .live import kickoff_utc
+    ko = kickoff_utc(game)
+    return ko.isoformat(timespec="minutes") if ko else None
+
+
+def _locked_in(cfg: Config, game: dict) -> float | None:
+    """GridSim's chance for the home team in its last lock-in made before the kickoff."""
+    from .live import kickoff_utc, pred_dir
+    ko, best = kickoff_utc(game), (None, None)
+    d = pred_dir(cfg, int(game["season"]), int(game["week"]))
+    for f in d.glob(f"{game['game_id']}__*.json") if d.exists() and ko else []:
+        try:
+            s = json.loads(f.read_text(encoding="utf-8"))
+            at = dt.datetime.fromisoformat(str(s["created_utc"]).replace("Z", "+00:00"))
+            p = _p_home(s)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        at = at if at.tzinfo else at.replace(tzinfo=dt.timezone.utc)
+        if p is not None and at < ko and (best[0] is None or at > best[0]):
+            best = (at, p)
+    return best[1]
+
+
+def _set_bot_doubles(doc: dict, games: list[dict], now: dt.datetime) -> bool:
+    """GridSim doubles the pick it expects most from, The Market its biggest favorite, among the games in play. Like
+    yours, a double stays where it is once that game has kicked off."""
+    if not games:
+        return False
+    by = {g["game_id"]: g for g in games}
+    d = doc["bot_doubles"].setdefault(_wk(games[0]["season"], games[0]["week"]), {})
+    before = dict(d)
+    for bot in BOTS:
+        if d.get(bot) in by and started(by[d[bot]], now) and doc["picks"].get(d[bot]):
+            continue
+        val = {}
+        for gid, g in by.items():
+            b = bot_pick(bot, doc["bots"].get(gid)) if doc["picks"].get(gid) and not started(g, now) else None
+            if b:
+                val[gid] = b["own"] * (b["points"] if bot == GRIDSIM else 1)
+        if val:
+            d[bot] = max(val, key=lambda k: (val[k], k))
+        else:
+            d.pop(bot, None)
+    return d != before
+
+
 def note_week(cfg: Config, games: list[dict], ch: dict, now: dt.datetime | None = None) -> None:
-    """Keep GridSim's and The Market's picks up to date until each kickoff; after it they are never touched."""
+    """Keep GridSim's and The Market's picks up to date until each kickoff; after it they are never touched. games:
+    all games of the week. (A game GridSim had locked in before kickoff while nobody had the page open still counts.)"""
     now = now or dt.datetime.now(dt.timezone.utc)
 
     def fn(doc):
-        return any([_record(doc, g, ch.get(g["game_id"]) or {}, now) for g in games if not started(g, now)])
+        done = [_record(doc, g, ch.get(g["game_id"]) or {}, now) for g in games if not started(g, now)]
+        for g in games:
+            b = doc["bots"].get(g["game_id"])
+            if b and b.get("p_sim") is None and started(g, now) and doc["picks"].get(g["game_id"]):
+                p = _locked_in(cfg, g)
+                if p is not None:
+                    b["p_sim"] = round(p, 3)
+                    done.append(True)
+        done.append(_set_bot_doubles(doc, games, now))
+        return any(done)
     if load(cfg)["players"]:
         _change(cfg, fn)
+
+
+def refresh(cfg: Config) -> None:
+    """note_week for the current week from what is on this PC: the background work calls it after a lock-in and a price
+    check, so GridSim plays even when nobody opens the page before kickoff."""
+    if not path(cfg).exists():
+        return
+    from .api import week_slate
+    season, week, games = week_slate(cfg)
+    note_week(cfg, games, chances(cfg, season, week, games))
 
 
 def pick(cfg: Config, player: str, game: dict, team: str | None, ch: dict, now: dt.datetime | None = None) -> dict | None:
@@ -291,16 +390,8 @@ def score(doc: dict, sched: list[dict], season: int) -> dict:
     games = [g for g in sorted(sched, key=lambda g: (str(g.get("gameday") or ""), str(g.get("gametime") or ""), g["game_id"]))
              if int(g["season"]) == int(season) and doc["picks"].get(g["game_id"])]
     people = [dict(p) for p in doc["players"]] + [dict(b) for b in BOTS.values()]
-    # GridSim doubles the pick it expects most from, The Market its biggest favorite: both known before kickoff
-    bot_double: dict = {}
-    for bot in BOTS:
-        for g in games:
-            bp = bot_pick(bot, doc["bots"].get(g["game_id"]))
-            if bp:
-                key = (bot, int(g["week"]))
-                val = (bp["own"] * bp["points"] if bot == GRIDSIM else bp["own"], g["game_id"])
-                bot_double[key] = max(bot_double.get(key, val), val)
     weeks: dict = {}
+    open_weeks = {int(g["week"]) for g in sched if int(g["season"]) == int(season) and _winner(g) is None}
     for g in games:
         w = weeks.setdefault(int(g["week"]), {"games": 0, "final": 0, "points": {p["id"]: 0 for p in people}, "winners": []})
         w["games"] += 1
@@ -311,7 +402,7 @@ def score(doc: dict, sched: list[dict], season: int) -> dict:
         for g in games:
             gid, wk = g["game_id"], int(g["week"])
             if p.get("bot"):
-                pk, dbl = bot_pick(p["id"], doc["bots"].get(gid)), bot_double.get((p["id"], wk), (0, None))[1] == gid
+                pk, dbl = bot_pick(p["id"], doc["bots"].get(gid)), (doc["bot_doubles"].get(_wk(season, wk)) or {}).get(p["id"]) == gid
             else:
                 pk = doc["picks"][gid].get(p["id"])
                 dbl = (doc["doubles"].get(_wk(season, wk)) or {}).get(p["id"]) == gid
@@ -344,8 +435,8 @@ def score(doc: dict, sched: list[dict], season: int) -> dict:
                 r["won"] = False
                 p["wrong"] += 1
                 p["streak"] = min(p["streak"], 0) - 1
-    for w in weeks.values():
-        w["done"] = w["final"] == w["games"]
+    for wk, w in weeks.items():
+        w["done"] = wk not in open_weeks                     # (every game of the week, also those nobody picked)
         top = max(w["points"].values(), default=0)
         if w["done"] and top > 0:
             w["winners"] = [i for i, n in w["points"].items() if n == top]
@@ -463,24 +554,48 @@ def banter(table: dict, me: dict) -> str:
 
 def merge(mine: dict, other: dict) -> tuple[dict, int]:
     """Bring another copy of the game into this one (a restored backup, an old folder): what is missing here is
-    added, nothing here is changed. Returns (document, number of picks and players added)."""
+    added, nothing here is changed. A player of the same name is the same player; one removed here stays removed.
+    Returns (document, number of picks and players added)."""
     out, added = {**empty(), **mine}, 0
     other = {**empty(), **other}
-    have = {p["id"] for p in out["players"]}
-    out["players"] = list(out["players"]) + [p for p in other["players"] if p.get("id") not in have]
-    added += len(out["players"]) - len(have)
+    out["removed"] = sorted({*out["removed"], *other["removed"]} - {p["id"] for p in out["players"]})
+    ids, names, out["players"] = {p["id"] for p in out["players"]}, {p["name"].casefold(): p["id"] for p in out["players"]}, list(out["players"])
+    who = {}                                                 # their id -> the id here
+    for p in other["players"]:
+        if p["id"] in out["removed"]:
+            continue
+        if p["id"] in ids or p["name"].casefold() in names:
+            who[p["id"]] = p["id"] if p["id"] in ids else names[p["name"].casefold()]
+            continue
+        out["players"].append(p)
+        who[p["id"]] = p["id"]
+        added += 1
     for gid, picks in other["picks"].items():
-        cur = out["picks"].setdefault(gid, {})
         for pid, pk in picks.items():
-            if pid not in cur:
-                cur[pid] = pk
+            if pid in who and who[pid] not in out["picks"].get(gid, {}):
+                out["picks"].setdefault(gid, {})[who[pid]] = pk
                 added += 1
     for wk, d in other["doubles"].items():
-        cur = out["doubles"].setdefault(wk, {})
         for pid, gid in d.items():
-            cur.setdefault(pid, gid)
+            if pid in who and other["picks"].get(gid, {}).get(pid) == out["picks"].get(gid, {}).get(who[pid]):
+                out["doubles"].setdefault(wk, {}).setdefault(who[pid], gid)
     for gid, b in other["bots"].items():
         out["bots"].setdefault(gid, b)
+    for wk, d in other["bot_doubles"].items():
+        out["bot_doubles"][wk] = {**d, **out["bot_doubles"].get(wk, {})}
     for pid, seen in other["seen"].items():
-        out["seen"][pid] = sorted(set(out["seen"].get(pid, [])) | set(seen))
+        if pid in who:
+            out["seen"][who[pid]] = sorted(set(out["seen"].get(who[pid], [])) | set(seen))
     return out, added
+
+
+def inventory(doc: dict, now: dt.datetime | None = None) -> list[str]:
+    """What must never go missing from the file: its players, and their picks of games that have kicked off (earlier
+    ones can be taken back on purpose). Used by the backups' "your data looks lost" check."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    out = [f"player {i}" for i in {*(p["id"] for p in doc.get("players", [])), *doc.get("removed", [])}]
+    for gid, picks in (doc.get("picks") or {}).items():
+        ko = ((doc.get("bots") or {}).get(gid) or {}).get("ko")
+        if ko and dt.datetime.fromisoformat(ko) <= now:
+            out += [f"{pid} {gid}" for pid in picks]
+    return sorted(out)

@@ -139,6 +139,7 @@ def _week(cfg, sims=(.4, .4, .4, .4, .4)):
         pk.pick(cfg, a, g, g["away_team"], ch(.75, s), NOW)                      # Ann: every underdog, 40 each
     pk.pick(cfg, b, gs[0], "PHI", ch(.75, sims[0]), NOW)                         # Bob: one favorite, 13
     pk.set_double(cfg, a, gs[1], gs, NOW)
+    pk.note_week(cfg, gs, {}, NOW)
     return a, b, gs
 
 
@@ -169,6 +170,81 @@ def test_a_finished_week_has_a_winner_and_trophies(cfg):
     # nobody scores: nobody wins the week
     t = pk.score(pk.load(cfg), [final(g, 3, 3) for g in gs], 2026)
     assert t["weeks"][16]["done"] and t["weeks"][16]["winners"] == []
+
+
+def test_a_bots_double_stays_where_it_was_once_that_game_has_kicked_off(cfg):
+    """(Picking another game later must not take points off GridSim that it has already won.)"""
+    me = pk.add_player(cfg, "Me")["id"]
+    thu, sun = game("HOU", "PHI", 2), game("GB", "CHI", 60)
+    probs = {thu["game_id"]: ch(.6, .65), sun["game_id"]: ch(.45, .8)}
+    pk.pick(cfg, me, thu, "HOU", probs[thu["game_id"]], NOW)
+    pk.note_week(cfg, [thu, sun], probs, NOW)
+    sim = lambda: next(p for p in pk.score(pk.load(cfg), [final(thu, 3, 30), sun], 2026)["players"] if p["id"] == pk.GRIDSIM)  # noqa: E731
+    before = sim()["points"]
+    assert before == 2 * pk.points_for(.6)
+    t = pk.score(pk.load(cfg), [final(thu, 3, 30), sun], 2026)
+    assert not t["weeks"][16]["done"] and t["weeks"][16]["winners"] == []       # Sunday's game is still to be played
+    after = NOW + dt.timedelta(hours=8)
+    pk.pick(cfg, me, sun, "GB", probs[sun["game_id"]], after)
+    pk.note_week(cfg, [thu, sun], probs, after)
+    assert sim()["points"] == before and pk.load(cfg)["bot_doubles"]["2026-16"][pk.GRIDSIM] == thu["game_id"]
+
+
+def test_a_lock_in_made_while_nobody_was_looking_is_gridsims_pick(cfg):
+    from gridsim.live import pred_dir
+    me = pk.add_player(cfg, "Me")["id"]
+    g = game("HOU", "PHI", 5)
+    pk.pick(cfg, me, g, "HOU", ch(.4), NOW)
+    d = pred_dir(cfg, 2026, 16)
+    d.mkdir(parents=True)
+    for stamp, hours, p in (("1", 2, .7), ("2", 4, .8), ("3", 6, .1)):          # the last one came after the kickoff
+        (d / f"{g['game_id']}__{stamp}__x.json").write_text(json.dumps(
+            {"created_utc": (NOW + dt.timedelta(hours=hours)).isoformat(), "win": {"home": {"p": p}, "away": {"p": 1 - p}}}), encoding="utf-8")
+    pk.note_week(cfg, [g], {}, NOW + dt.timedelta(hours=7))
+    assert pk.load(cfg)["bots"][g["game_id"]]["p_sim"] == .8
+
+
+def test_players_can_be_renamed_and_removed(cfg, tmp_path):
+    a, b, gs = _week(cfg)
+    pk.rename_player(cfg, a, "Annie")
+    pk.rename_player(cfg, a, "ANNIE")                                            # (your own name in other letters is fine)
+    for bad in ("bob", "GridSim", " "):
+        with pytest.raises(ValueError):
+            pk.rename_player(cfg, a, bad)
+    old = pk.load(cfg)
+    pk.remove_player(cfg, a)
+    doc = pk.load(cfg)
+    assert [p["name"] for p in doc["players"]] == ["Bob"] and a not in json.dumps({k: v for k, v in doc.items() if k != "removed"})
+    assert pk.merge(doc, old)[0]["players"] == doc["players"]                    # an old backup does not bring them back
+
+
+def test_the_same_name_in_a_backup_is_the_same_player(cfg):
+    a, b, gs = _week(cfg)
+    old = pk.load(cfg)
+    pk.path(cfg).unlink()
+    me = pk.add_player(cfg, "ann")["id"]
+    pk.pick(cfg, me, gs[0], "PHI", ch(.75), NOW)
+    doc, n = pk.merge(pk.load(cfg), old)
+    assert [p["name"] for p in doc["players"]] == ["ann", "Bob"] and n == 6
+    assert doc["picks"][gs[0]["game_id"]][me]["team"] == "PHI" and doc["picks"][gs[1]["game_id"]][me]["team"] == "GB"
+    assert doc["doubles"]["2026-16"] == {me: gs[1]["game_id"]}
+
+
+def test_a_damaged_or_lost_file_is_noticed_and_comes_back_from_a_backup(cfg):
+    a, b, gs = _week(cfg)
+    doc = pk.load(cfg)
+    for g in doc["bots"].values():
+        g["ko"] = "2026-01-01T18:00+00:00"
+    pk._write(pk.path(cfg), doc)
+    z = userdata.backup(cfg)
+    assert z and userdata.has_data() and not userdata.status(cfg)["warn_empty"]
+    pk.path(cfg).write_text("{ half", encoding="utf-8")
+    st = userdata.status(cfg)
+    assert st["warn_empty"] and "Beat GridSim" in str(st["missing"])
+    rep = userdata.restore(z, cfg)
+    assert not rep["failed"] and pk.load(cfg)["picks"] == doc["picks"] and "damaged" in str(rep["notes"])
+    pk.path(cfg).unlink()
+    assert userdata.status(cfg)["warn_empty"]
 
 
 def test_results_are_news_once(cfg):
@@ -286,6 +362,20 @@ def test_the_page_from_joining_to_a_doubled_pick(page, cfg):
     assert any(b.label == "✔ **Texans**  \n80 pts" for b in at.button) and pk.load(cfg)["doubles"]["2026-16"][me] == at.gs[0]["game_id"]
     _press(at, "✔ **Texans**")
     assert pk.load(cfg)["picks"] == {}
+
+
+def test_a_family_can_join_and_a_new_window_asks_who_you_are(page, cfg):
+    at = page.run()
+    at.text_input(key="bg_name1").set_value("Ann")
+    _press(at, "Let's play")
+    for n in ("Bob", "Cat"):
+        at.text_input(key="bg_name2").set_value(n)
+        _press(at, "Join the game")
+        assert next(p["id"] for p in pk.load(cfg)["players"] if p["name"] == n) == at.session_state["p_bg_me"]
+    at.session_state["p_bg_me"] = None
+    at.query_params.clear()
+    at.run()
+    assert not at.exception and "Tap your name" in _said(at) and not any("Texans" in b.label for b in at.button)
 
 
 def test_the_page_shows_results_and_refuses_a_broken_file(page, cfg):

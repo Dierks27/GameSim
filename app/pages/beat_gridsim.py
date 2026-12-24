@@ -70,7 +70,7 @@ def join(first: bool) -> None:
         icon = st.radio("Pick your badge", pk.ICONS, horizontal=True, key="bg_icon1" if first else "bg_icon2")
         if st.form_submit_button("Let's play" if first else "Join the game", type="primary"):
             try:
-                ss["p_bg_me"] = pk.add_player(cfg, name, icon)["id"]
+                ss["bg_new"] = pk.add_player(cfg, name, icon)["id"]      # (chosen at the top of the next run)
             except ValueError as err:
                 st.error(str(err))
             else:
@@ -101,16 +101,41 @@ if not doc["players"]:
 
 ids = [p["id"] for p in doc["players"]]
 label = {p["id"]: f"{p.get('icon', '')} {p['name']}" for p in doc["players"]}
-if ss.get("p_bg_me") not in ids:
+want = ss.pop("bg_new", None) or (ss.get("p_bg_me") if ss.get("p_bg_me") in ids else st.query_params.get("player"))
+if want in ids:
+    ss["p_bg_me"] = want
+elif len(ids) == 1:
     ss["p_bg_me"] = ids[0]
+else:                                              # (a phone or a new window: ask, so nobody picks for somebody else)
+    ss.pop("p_bg_me", None)
 c1, c2 = st.columns([5, 1], vertical_alignment="bottom")
 with c1:
     if len(ids) > 1:
-        st.radio("Who is picking?", ids, format_func=label.get, horizontal=True, key="p_bg_me")
+        st.radio("Who is picking?", ids, format_func=label.get, horizontal=True, key="p_bg_me", index=None)
 with c2:
-    with st.popover("Add a player", icon=":material/person_add:", width="stretch"):
+    with st.popover("Players", icon=":material/person_add:", width="stretch"):
+        st.markdown("**Add a player**")
         join(False)
-me_id = ss["p_bg_me"]
+        st.markdown("**Change a player**")
+        who = st.selectbox("Player", ids, format_func=label.get, key="bg_edit")
+        new_name = st.text_input("New name", max_chars=pk.MAX_NAME, key="bg_rename")
+        if st.button("Rename", key="bg_do_rename"):
+            try:
+                pk.rename_player(cfg, who, new_name)
+            except ValueError as err:
+                st.error(str(err))
+            else:
+                st.rerun()
+        sure = st.checkbox("Remove this player with all their picks. This cannot be undone.", key=f"bg_sure_{who}")
+        if st.button("Remove", key="bg_do_remove", disabled=not sure):
+            pk.remove_player(cfg, who)
+            st.rerun()
+me_id = ss.get("p_bg_me")
+if me_id not in ids:
+    st.info("Tap your name to see your picks.")
+    st.stop()
+if len(ids) > 1 and st.query_params.get("player") != me_id:
+    st.query_params["player"] = me_id              # so that a reload keeps the same player
 
 # ---- the numbers --------------------------------------------------------------------------------------------------
 
@@ -127,7 +152,7 @@ except Exception:                                  # (no line and no simulation:
     ch = {}
 open_games = [g for g in games if not pk.started(g, now)]
 try:
-    pk.note_week(cfg, open_games, ch, now)
+    pk.note_week(cfg, games, ch, now)
     doc = pk.load(cfg)
 except OSError as ex:
     st.warning(f"GridSim could not save to the data folder just now ({type(ex).__name__}); your picks may not be kept.")
@@ -272,15 +297,16 @@ with t_table:
                        "weeks won": p["weeks_won"], "best streak": p["best_streak"], "underdogs hit": p["upsets"],
                        "best pick": f"{nick(p['best']['team'])} +{p['best']['got']}" if p["best"] else None}
                       for p in tab["players"]], fmt={"right %": "%.0f"}, hide={"best streak": 3, "underdogs hit": 3, "best pick": 2},
-                     help={"weeks won": "Most points over the games in play that week, once they are all finished (shared when level).",
+                     help={"weeks won": "Most points in a week once all its games are finished (shared when level).",
                            "underdogs hit": f"Right picks on a team the market gave {100 * pk.UPSET:.0f}% or less."})
         st.caption(f"{tab['final']} of {tab['in_play']} games in play are finished. A game is in play when somebody at the table picked it.")
         names = {p["id"]: p["name"] for p in tab["players"]}
-        rows = [{"week": wk, "games": f"{w['final']}/{w['games']}", **{names[i]: w["points"][i] for i in names},
-                 "winner": " & ".join(names[i] for i in w["winners"]) if w["winners"] else ("nobody" if w["done"] else "still playing")}
-                for wk, w in sorted(tab["weeks"].items(), reverse=True)]
+        rows = [{"week": wk, "games": f"{w['final']}/{w['games']}",
+                 "winner": " & ".join(names[i] for i in w["winners"]) if w["winners"] else ("nobody" if w["done"] else "not over yet"),
+                 **{i: w["points"][i] for i in names}} for wk, w in sorted(tab["weeks"].items(), reverse=True)]
         st.markdown("##### Week by week")
-        common.table(rows)
+        short = {p["id"]: f"{p.get('icon', '')} {p['name']}" if len(names) < 5 else f"{p.get('icon', '')} {p['name'].split()[0][:7]}" for p in tab["players"]}
+        common.table(rows, labels=short, help=names, split=tuple(names))
         if me["results"]:
             st.markdown(f"##### {me['name']}'s picks")
             common.table([{"week": r["week"], "pick": f"{nick(r['team'])} over {nick(r['opp'])}{' 💥' if r['double'] else ''}",

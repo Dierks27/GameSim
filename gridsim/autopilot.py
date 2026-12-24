@@ -380,7 +380,9 @@ def _do(cfg: Config, key: str) -> str:
                 if (after is None or after == before) and "final injury reports" in why:
                     raise StepFailed("the injury report could not be downloaded, so the lock-in after Friday's final "
                                      "injury reports was not made; it is tried again at the next start")
-        return f"{len(predict_week(cfg, verbose=False))} game(s) locked in"
+        n = len(predict_week(cfg, verbose=False))
+        _tell_the_game(cfg)
+        return f"{n} game(s) locked in"
     if key == "prices":
         from .scanner import scan
         if not _prices_due(cfg, now):
@@ -392,6 +394,7 @@ def _do(cfg: Config, key: str) -> str:
                 return "checked recently"
             _write(_dir(cfg) / "sims_asked.json", {"at": now.isoformat(timespec="seconds")})
         sigs = scan(cfg, notify_on=True, verbose=False)
+        _tell_the_game(cfg)
         if _prices_due(cfg, _now()):
             raise StepFailed("Kalshi's prices could not be fetched (no internet connection, or Kalshi is not "
                              "answering) — the prices shown are still the ones from the last check that worked")
@@ -413,6 +416,15 @@ def _do(cfg: Config, key: str) -> str:
                      f"Diagnose {season} weeks {first}-{last}")
         return f"weeks {first}-{last}"
     raise ValueError(key)
+
+
+def _tell_the_game(cfg: Config) -> None:
+    """Beat GridSim: GridSim's and the market's picks follow the newest numbers. Never holds up anything else."""
+    try:
+        from . import pickem
+        pickem.refresh(cfg)
+    except Exception:
+        pass
 
 
 def run(cfg: Config, verbose: bool = True) -> dict:
