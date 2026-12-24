@@ -489,3 +489,12 @@ def test_a_used_up_month_a_key_set_in_windows_and_a_file_that_cannot_be_written(
     err = boxes(at, "error")
     assert "The key was not saved: GridSim could not write" in err and "PermissionError" in err and KEY not in shown(at)
     assert holders(at.tmp) == [] and "Key saved" not in shown(at)
+
+
+def test_depth_charts_of_older_seasons_are_left_out(monkeypatch):
+    """Before 2025 they have no dates and other column names: simulating such a game must not fail on them."""
+    import polars as pl
+
+    from gridsim import availability as A
+    monkeypatch.setattr(A, "_fetch_source", lambda *a: pl.DataFrame({"season": [2024], "club_code": ["KC"], "week": [1]}))
+    assert A._load_source("depth_charts", 2024, None).height == 0 and A._load_source("injuries", 2024, None).height == 1

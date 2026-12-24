@@ -159,20 +159,30 @@
   const store = { get(k) { try { return localStorage.getItem("gs_field_" + k); } catch { return null; } }, set(k, v) { try { localStorage.setItem("gs_field_" + k, v); } catch { /* private window */ } } };
 
   function open(tp) {
-    const fresh = S.key !== tp.key, old = S.list.length; S.tape = tp;
+    const fresh = S.key !== tp.key; S.tape = tp;
     if (fresh) {
       if (turf.material.map) turf.material.map.dispose(); turf.material.map = paintField(tp); turf.material.needsUpdate = true; paintCrowd(tp); dress(tp);
       $("bA").style.setProperty("--i", tp.away.ink); $("bH").style.setProperty("--i", tp.home.ink); $("bA").style.setProperty("--c", tp.away.color); $("bH").style.setProperty("--c", tp.home.color); $("bA").querySelector("b").textContent = tp.away.abbr; $("bH").querySelector("b").textContent = tp.home.abbr;
       Object.assign(S, { key: tp.key, n: -1, far: -1, sc: null, hits: 0, tries: 0, streak: 0, asked: null, wait: false, playing: true }); $("cap").innerHTML = "";
     }
-    S.list = Plays.scenes(tp.plays || []);
+    const before = S.list, was = fresh ? null : before[S.n]; S.list = Plays.scenes(tp.plays || [], { h: tp.home.abbr, a: tp.away.abbr });
+    if (was) {                                                         // the feed may have added, changed or taken back plays: find our place again
+      const at = new Map(S.list.map((e, i) => [e.play.id, i])); let i = S.n; while (i >= 0 && !at.has(before[i].play.id)) i--;
+      const same = i === S.n, n = i < 0 ? -1 : at.get(before[i].play.id), now = S.list[n]; if (S.far >= 0) S.far = Math.max(n - 1, Math.min(S.far + n - S.n, S.list.length - 1));
+      S.n = n; if (!same) { S.wait = true; if (n < 0) S.sc = null; }
+      if (now && S.wait) { board(now.hs, now.as); if (!same || now.hs !== was.hs || now.as !== was.as || now.play.td !== was.play.td) say("Changed by the officials: " + (now.play.text || "")); else if (!tp.live) $("cap").replaceChildren(); }
+    }
     const b = $("badge"); b.textContent = tp.live ? "● LIVE" : tp.mode === "sim" ? "SIMULATED GAME" : tp.mode === "live" ? (tp.final ? "FINAL" : "COMING UP") : "REPLAY"; b.className = tp.live ? "live" : "";
     timeline();
     if (!S.list.length) { note(tp.empty || "No plays yet. They show up here as soon as the game kicks off."); stage(null); return; }
     $("msg").textContent = "";
-    if (S.n < 0) go(tp.live ? Math.max(0, S.list.length - 2) : 0, true);      // (also when the page was open before kickoff)
-    else if (S.wait && S.list.length > old) { S.wait = false; go(S.n + 1); }
+    if (S.n < 0) go(tp.live ? Math.max(0, S.list.length - 2) : recall(), true);      // (also when the page was open before kickoff)
+    else if (S.wait && S.n < S.list.length - 1) { S.wait = false; go(S.n + 1); }
   }
+  // where you were in the last few games, for when you leave the page and come back (forgotten when the window closes)
+  const places = () => { try { return JSON.parse(sessionStorage.getItem("gs_places") || "{}"); } catch { return {}; } };
+  function keep() { if (!S.tape || S.tape.live || S.n < 0) return; try { const p = places(); delete p[S.key]; p[S.key] = [S.n, S.far]; for (const k of Object.keys(p).slice(0, -8)) delete p[k]; sessionStorage.setItem("gs_places", JSON.stringify(p)); } catch { /* private window */ } }
+  function recall() { const p = places()[S.key]; if (!p || p[0] >= S.list.length - 1) return 0; S.far = Math.min(p[1], S.list.length - 1); return p[0]; }
   function stage() { const d = S.tape; for (const [k, s] of [["h", -1], ["a", 1]]) squad[k].forEach((f, i) => f.root.position.set(s * (4 + (i % 4) * 2), 0, (i - 5) * 3)); ball.position.set(0, .15, 0); los.visible = first.visible = ring.visible = tag.visible = false; board(0, 0, d); }
   function board(h, a) {
     for (const [id, v, k] of [["bH", h, 0], ["bA", a, 1]]) { const el = $(id), em = el.querySelector("em"); if (S.shown[k] !== v) { em.textContent = v; if (v > S.shown[k]) { el.classList.remove("hit"); void el.offsetWidth; el.classList.add("hit"); } S.shown[k] = v; } }
@@ -180,14 +190,14 @@
   const ORD = ["", "1st", "2nd", "3rd", "4th"], Q = q => q > 4 ? (q > 5 ? `${q - 4}OT` : "OT") : ORD[q] || "";
   function go(n, hard) {
     if (!S.list.length) return; n = clamp(n, 0, S.list.length - 1); const e = S.list[n], prev = !hard && S.sc && n === S.n + 1 ? Plays.leftAt(S.sc, S.sc.dur) : null;
-    S.sc = Plays.build(e.play, prev); S.n = n; S.t = 0; S.fired = 0; S.asked = null; S.said = false; $("guess").hidden = true; trail.visible = false; flag.visible = false; tag.visible = false;
+    S.sc = Plays.build(e.play, prev); S.n = n; S.t = 0; S.fired = 0; S.asked = null; S.askedAt = -1; S.said = false; $("guess").hidden = true; trail.visible = false; flag.visible = false; tag.visible = false;
     if (S.sc.cut) { for (const k of ["h", "a"]) squad[k].forEach(f => { f.last = null; f.fall = 0; }); S.camCut = true; if (!calm) { $("fade").style.opacity = 1; setTimeout(() => $("fade").style.opacity = 0, 160); } }
     const p = e.play, b = n ? S.list[n - 1] : { hs: 0, as: 0 }; board(b.hs, b.as);
     $("bQ").textContent = Q(p.q); $("bC").textContent = p.clock || ""; $("bH").classList.toggle("ball", p.off === "h"); $("bA").classList.toggle("ball", p.off === "a");
     const goalTo = p.off && p.x0 != null && p.togo != null && p.togo >= (p.off === "h" ? 100 - p.x0 : p.x0), at = p.x0 == null ? "" : p.x0 === 50 ? "50" : (p.x0 < 50 ? S.tape.home.abbr : S.tape.away.abbr) + " " + Math.round(p.x0 < 50 ? p.x0 : 100 - p.x0);
     $("bD").textContent = p.down ? `${ORD[p.down]} & ${goalTo ? "goal" : p.togo} at ${at}` : e.try ? (p.kind === "field_goal" ? "Extra point" : "Two-point try") : p.kind === "kickoff" ? "Kickoff" : "";
     $("cap").innerHTML = ""; los.visible = !!(p.x0 != null && p.off); los.position.x = p.x0 - 50; first.visible = !!(p.down && p.togo && !goalTo); if (first.visible) first.position.x = p.x0 - 50 + (p.off === "h" ? 1 : -1) * p.togo;
-    if (n > S.far) S.far = n; S.drawn = -1; spoil(); head(); buttons();
+    S.drawn = -1; spoil(); keep(); head(); buttons();
   }
   function say(txt) { const s = document.createElement("span"); s.textContent = txt; $("cap").replaceChildren(s); requestAnimationFrame(() => s.classList.add("on")); }
   function big(txt, small, color) { const b = $("big"); b.style.setProperty("--c", color || "#000"); b.children[0].textContent = txt; b.children[1].textContent = small || ""; b.classList.remove("on"); void b.offsetWidth; b.classList.add("on"); }
@@ -209,13 +219,13 @@
   function cheering(k, v) { cheer.value = Math.max(cheer.value, k === "h" ? v : v * .25); roar(k === "h" ? .95 : .4, 2.6); }
 
   // guess run or pass
-  const callable = p => p.down && ["run", "pass", "incomplete", "sack", "interception", "punt", "field_goal", "fumble"].includes(p.kind);
+  const callable = p => p.down && (["run", "pass", "incomplete", "sack", "interception", "fumble"].includes(p.kind) || (p.down === 4 && ["punt", "field_goal"].includes(p.kind)));
   function ask(p) {
     const g = $("guess"), last = p.down === 4, opts = last ? [["Go for it", "go"], ["Kick", "kick"]] : [["Run", "run"], ["Pass", "pass"]]; g.replaceChildren();
     opts.forEach(([l, v]) => { const b = document.createElement("button"); b.textContent = l; b.onclick = () => { S.asked = v; g.hidden = true; }; g.append(b); }); const s = document.createElement("span"); s.textContent = S.tries ? `${S.hits}/${S.tries}` : last ? "4th down!" : "Your call"; g.append(s); g.hidden = false;
   }
   function judge(p) {
-    if (!S.asked) return; const kick = ["punt", "field_goal"].includes(p.kind), ans = p.down === 4 ? (kick ? "kick" : "go") : kick ? "kick" : p.kind === "run" ? "run" : "pass", ok = ans === S.asked; S.asked = null;
+    if (!S.asked) return; const kick = ["punt", "field_goal"].includes(p.kind), ans = p.down === 4 ? (kick ? "kick" : "go") : Plays.how(p) === "run" ? "run" : "pass", ok = ans === S.asked || (p.down !== 4 && /aborted/i.test(p.text || "")); S.asked = null;
     S.tries++; S.hits += ok; S.streak = ok ? S.streak + 1 : 0; return ok ? (S.streak > 2 ? `✔ ${S.streak} in a row! ` : "✔ Called it. ") : "✘ Fooled you. ";
   }
 
@@ -243,17 +253,18 @@
     frames++; if (frames > 20 && frames < 400) { slow = slow * .95 + real * .05; if (slow > .045 && gl.shadowMap.enabled) { gl.shadowMap.enabled = sun.castShadow = false; scene.traverse(o => { if (o.material) o.material.needsUpdate = true; }); slow = .02; } else if (slow > .045 && ratio > 1) { ratio = 1; gl.setPixelRatio(1); size(); slow = .02; } }
     clock.value += real; cheer.value = Math.max(0, cheer.value - real * .22);
     const sc = S.sc; let b = { x: 0, y: .15, z: 0 };
-    if (sc) {
+    if (sc && S.list[S.n]) {
       let dt = S.playing && !S.wait ? real * S.speed : 0; const e = S.list[S.n], p = e.play;
-      if (S.callit && callable(p) && S.t >= sc.snap - .12 && S.t < sc.snap && !S.asked && !e.asked) { if ($("guess").hidden) ask(p); dt = 0; }
-      if (S.asked && S.t < sc.snap) e.asked = true;
+      // ask before anybody lines up: a punt formation would give the answer away
+      const asking = S.callit && callable(p) && S.t < sc.snap && !S.asked && S.askedAt !== S.n; if (asking) { if ($("guess").hidden) ask(p); dt = 0; S.t = 0; }
+      if (S.asked) S.askedAt = S.n; $("fade").classList.toggle("hold", asking && sc.cut && p.down === 4);
       S.t += dt; const t = Math.min(S.t, sc.dur);
       while (S.fired < sc.events.length && sc.events.sort((x, y) => x.t - y.t)[S.fired].t <= t) event(sc.events[S.fired++]);
-      if (!S.said && t > (p.off && p.x0 != null && sc.events.length ? Math.max(sc.snap, sc.over - 1.1) : .15)) { S.said = true; board(e.hs, e.as); say((judge(p) || "") + (p.text || "")); if (p.kind === "period" || p.kind === "end") big(p.kind === "end" ? "FINAL" : p.text && p.text.length < 26 ? p.text.toUpperCase() : "END OF THE QUARTER", `${S.tape.away.name} ${e.as}, ${S.tape.home.name} ${e.hs}`); }
+      if (!S.said && t > (p.off && p.x0 != null && sc.events.length ? Math.max(sc.snap, sc.over - 1.1) : .15)) { S.said = true; spoil(); board(e.hs, e.as); say((judge(p) || "") + (p.text || "")); if (p.kind === "period" || p.kind === "end") big(p.kind === "end" ? "FINAL" : p.text && p.text.length < 26 ? p.text.toUpperCase() : "END OF THE QUARTER", `${S.tape.away.name} ${e.as}, ${S.tape.home.name} ${e.hs}`); }
       b = Plays.ballAt(sc, t); const swap = sc.switchAt && t >= sc.switchAt;
       for (const k of ["h", "a"]) sc.actors[k].forEach((a, i) => poseFigure(squad[k][i], a, t, dt || (S.playing ? 0 : 0), (k === (p.off || "h") ? sc.d : -sc.d) > 0 ? Math.PI / 2 : -Math.PI / 2, b.held === a));
       const c = b.held && t > sc.snap + .3 ? b.held : null; ring.visible = !!c && t < sc.over; if (c) { const q = c.at(t); ring.position.set(q.x, .06, q.z); }
-      const n = c && (c.name || null) && (c !== sc.passer || !swap) ? c : t < sc.snap && sc.kicker && sc.kicker.name ? sc.kicker : null; if (n) { const q = n.at(t); setTag(n.name, team(n.team)); const s = clamp(eye.distanceTo(look) / 34, .5, 1.9); tag.position.set(q.x, 3.5 + s * .5, q.z); tag.scale.set(6.4 * s, 1.2 * s, 1); } tag.visible = !!n;
+      const n = c && (c.name || null) && (c !== sc.passer || !swap) ? c : !asking && t < sc.snap && sc.kicker && sc.kicker.name ? sc.kicker : null; if (n) { const q = n.at(t); setTag(n.name, team(n.team)); const s = clamp(eye.distanceTo(look) / 34, .5, 1.9); tag.position.set(q.x, 3.5 + s * .5, q.z); tag.scale.set(6.4 * s, 1.2 * s, 1); } tag.visible = !!n;
       if (b.fly && b.fly.h > .35) { const pts = [], f = b.fly; for (let i = 0; i <= 22; i++) { const s = b.s * i / 22; pts.push(f.from[0] + (f.to[0] - f.from[0]) * s, f.from[1] + (f.to[1] - f.from[1]) * s + 4 * f.h * s * (1 - s), f.from[2] + (f.to[2] - f.from[2]) * s); } trail.geometry.setAttribute("position", new T.Float32BufferAttribute(pts, 3)); trail.visible = true; } else trail.visible = false;
       ball.position.set(b.x, b.y, b.z);
       if (b.held) { const k = b.held.team, f = squad[k][sc.actors[k].indexOf(b.held)]; if (f) { const h = f.fall > .5 ? .45 : 1.62, th = b.held.poseAt(t) === "throw"; ball.position.set(b.x + Math.cos(f.yaw) * .42 + Math.sin(f.yaw) * (th ? 0 : .3), th ? 2.9 : h, b.z - Math.sin(f.yaw) * .42 + Math.cos(f.yaw) * (th ? 0 : .3)); ball.rotation.set(0, f.yaw, 0); } }
@@ -272,9 +283,9 @@
     $("marks").innerHTML = marks; S.drawn = -1; spoil();
   }
   function spoil() {                                                   // what has not been watched yet stays hidden: no spoilers
-    const n = Math.max(1, S.list.length), k = S.far + 1; if (S.drawn === k) return; S.drawn = k; const s = 100 * (1 - k / n); $("wp").style.clipPath = `inset(0 ${s}% 0 0)`;
-    for (const m of $("marks").children) m.style.opacity = parseFloat(m.style.left) <= 100 - s ? 1 : 0;
-    let w = null; for (let i = Math.min(S.n, n - 1); i >= 0 && w == null; i--) if (S.list[i]) w = S.list[i].play.wp;
+    const n = Math.max(1, S.list.length), now = S.said ? S.n : S.n - 1; if (now > S.far) S.far = now; const k = S.far + 1, key = k + "/" + now; if (S.drawn === key) return; S.drawn = key; const s = 100 * (1 - k / n); $("wp").style.clipPath = `inset(0 ${s}% 0 0)`;
+    for (const m of $("marks").children) m.style.visibility = parseFloat(m.style.left) <= 100 - s ? "visible" : "hidden";
+    let w = null; for (let i = Math.min(now, n - 1); i >= 0 && w == null; i--) if (S.list[i]) w = S.list[i].play.wp;
     const h = w == null || w >= .5; document.querySelector("#tl .l").textContent = w == null ? "" : `Win chance: ${(h ? S.tape.home : S.tape.away).abbr} ${Math.round(100 * (h ? w : 1 - w))}%`;
   }
   const head = () => { const n = Math.max(1, S.list.length); $("head").style.left = 100 * (S.n + .5 + clamp(S.sc ? S.t / S.sc.dur - .5 : 0, -.5, .5) * .98) / n + "%"; };
@@ -283,7 +294,7 @@
   const jump = n => { S.wait = false; $("big").classList.remove("on"); go(n, true); buttons(); };
   $("play").onclick = () => { if (S.wait) return S.tape.live ? 0 : (S.playing = true, jump(0)); S.playing = !S.playing; buttons(); };
   $("prev").onclick = () => jump(S.t > 2.5 ? S.n : S.n - 1); $("next").onclick = () => S.n < S.list.length - 1 && jump(S.n + 1);
-  $("score").onclick = () => { if (behind()) { S.playing = true; return jump(S.list.length - 1); } for (let i = S.n + 1; i < S.list.length; i++) { const a = S.list[i], b = S.list[i - 1]; if (!a.try && (a.hs !== b.hs || a.as !== b.as)) { S.playing = true; return jump(i); } } jump(S.list.length - 1); };
+  $("score").onclick = () => { if (behind()) { S.playing = true; return jump(S.list.length - 1); } for (let i = S.n + 1; i < S.list.length; i++) { const a = S.list[i], b = S.list[i - 1]; if (!a.try && (a.hs !== b.hs || a.as !== b.as)) { S.playing = true; return jump(i); } } say(S.tape.live ? "No later score yet" : "No more scores in this game"); };
   $("speed").onclick = () => { S.speed = { 1: 2, 2: 4, 4: .5, .5: 1 }[S.speed]; buttons(); };
   $("cam").onclick = () => { S.cam = (S.cam + 1) % CAMS.length; S.yaw = S.pitch = 0; S.zoom = 1; store.set("cam", S.cam); buttons(); };
   $("callit").onclick = () => { S.callit = !S.callit; $("guess").hidden = true; buttons(); }; $("snd").onclick = () => soundOn(!snd.on);

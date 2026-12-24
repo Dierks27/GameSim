@@ -35,6 +35,13 @@ SOURCES = {
 
 def _load_source(name: str, season: int, cfg: Config, force: bool = False, verbose: bool = False,
                  quiet: bool = False) -> pl.DataFrame:
+    df = _fetch_source(name, season, cfg, force, verbose, quiet)
+    if name == "depth_charts" and not {"dt", "team", "pos_abb"} <= set(df.columns):
+        return df.clear()               # seasons before 2025 come in an older layout without dates: as if there were none
+    return df
+
+
+def _fetch_source(name: str, season: int, cfg: Config, force: bool, verbose: bool, quiet: bool) -> pl.DataFrame:
     path = _cache_dir(cfg) / f"{name}_{season}.parquet"
     if force or _is_stale(path, season, cfg):
         if verbose:

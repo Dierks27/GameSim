@@ -62,7 +62,10 @@ def everything():
                 ("punt", dict(x0=30, x1=75, xc=80)), ("punt", dict(x0=30, x1=80, xc=104, text="Punt, Touchback")), ("punt", dict(x0=30, x1=70, xc=70, text="fair catch")),
                 ("punt", dict(x0=30, x1=20, xc=24, text="Punt is BLOCKED", turnover=True)), ("punt", dict(x0=30, x1=0, xc=80, td=you, xp="good")), ("punt", dict(x0=30, x1=66)),
                 ("field_goal", dict(x0=70, x1=70, good=True)), ("field_goal", dict(x0=99, x1=99, good=False)), ("field_goal", dict(x0=50, x1=0, good=False, text="BLOCKED", turnover=True, td=you, xp="good")),
-                ("field_goal", dict(x0=45, x1=45, good=False, text="No Good, Short")), ("penalty", dict(x0=50, x1=60)), ("timeout", dict(x0=50, x1=50)),
+                ("field_goal", dict(x0=45, x1=45, good=False, text="No Good, Short")), ("punt", dict(x0=30, x1=68, xc=80, text="B.Rook MUFFS catch, RECOVERED by PHI-A.Man at HOU 32.", turnover=True)),
+                ("kickoff", dict(x0=35, x1=74, xc=97, text="Returned. FUMBLES, RECOVERED by PHI-E.Hicks at HOU 26.", turnover=True)),
+                ("fumble", dict(x0=50, x1=69, xc=66, turnover=True, who="Smith fumbles, Jones recovers", text="Smith left for 16. FUMBLES")),
+                ("fumble", dict(x0=50, x1=44, xc=44, turnover=True, who="Smith fumbles, Jones recovers", text="Smith FUMBLES (Aborted)")), ("penalty", dict(x0=50, x1=60)), ("timeout", dict(x0=50, x1=50)),
                 ("period", dict(x0=None, x1=None, off=None)), ("note", dict(x0=None, x1=None)), ("end", dict(x0=None, x1=None))):
             kw = {k: v for k, v in kw.items() if k != "as_"}
             for k in ("x0", "x1", "xc"):
@@ -81,6 +84,23 @@ def test_every_kind_of_play_can_be_shown(tmp_path):
     assert r.returncode == 0, r.stderr[-1500:]
     out = json.loads(r.stdout)
     assert out["scenes"] > 200 and out["bad"] == []
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not on this PC")
+def test_who_ends_up_with_a_loose_ball():
+    js = """const P = require(process.argv[1]), ab = {h: "DAL", a: "PHI"}, base = {q: 1, off: "h", x0: 30, x1: 21, xc: 24, side: 0, hs: 0, as: 0};
+    const f = p => { const s = P.scenes([{id: "x", ...base, ...p}], ab)[0], sc = P.build(s.play, null); return [s.play.rec, sc.carrier.team, sc.events.some(e => e.e === "td"), sc.actors.h.concat(sc.actors.a).map(a => a.name).filter(Boolean).join(",")]; };
+    console.log(JSON.stringify([
+      f({kind: "punt", x1: 0, td: "a", who: "Anger", text: "B.Anger punt is BLOCKED by T.Robinson, RECOVERED by PHI-K.Moore at DAL 3. K.Moore for 3 yards, TOUCHDOWN."}),
+      f({kind: "punt", x1: 72, xc: 75, turnover: true, who: "Anger", text: "T.Johnson MUFFS catch, RECOVERED by DAL-L.Styles at PHI 28."}),
+      f({kind: "punt", x1: 65, xc: 75, who: "Anger", text: "S.Moore MUFFS catch, and recovers at PHI 35."}),
+      f({kind: "kickoff", x0: 35, x1: 45, xc: 45, who: "Aubrey", text: "kicks onside 10 yards"}),
+      f({kind: "fumble", x1: 40, xc: 38, turnover: true, who: "Smith fumbles, Jones recovers", text: "D.Smith left end for 8 yards. FUMBLES, RECOVERED by PHI-J.Jones at DAL 40."})]));"""
+    r = subprocess.run(["node", "-e", js, str(FIELD / "plays.js")], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert r.returncode == 0, r.stderr[-1500:]
+    out = json.loads(r.stdout)
+    assert [x[:3] for x in out] == [["a", "a", True], ["h", "h", False], ["a", "a", False], ["a", "a", False], ["a", "a", False]]
+    assert out[4][3].split(",") == ["Smith", "Jones"]                    # (names, not the sentence that tells what will happen)
 
 
 # ---- the page ---------------------------------------------------------------------------------------------------------
@@ -132,7 +152,7 @@ def test_a_live_game_goes_to_the_field_with_your_pick_beside_it(page, monkeypatc
     pk.set_double(cfg, me, page.game, [page.game], now)
     at = page.run()
     assert not at.exception, [x.value for x in at.exception]
-    assert at.selectbox[0].value == "7" and "🔴 Texans at Eagles · Q3 4:12" in at.selectbox[0].options
+    assert at.selectbox[0].value == "7" and "🔴 Texans at Eagles · on now" in at.selectbox[0].options
     t = at.sent[-1]["tape"]
     assert t["key"] == "live-7" and t["live"] and len(t["plays"]) == 2
     assert t["home"]["color"] != t["away"]["color"] and t["home"]["name"] == "Eagles"
@@ -144,7 +164,26 @@ def test_when_the_feed_is_down_the_page_says_so(page, monkeypatch):
         raise watch.LiveUnavailable("The live feed did not answer.")
     monkeypatch.setattr(watch, "scoreboard", down)
     at = page.run()
-    assert not at.exception and "The live feed did not answer. Replays and simulated games still work." in at.warning[0].value and not at.sent
+    assert not at.exception and "The live feed did not answer. This page keeps trying by itself. Replays and simulated games still work." in at.warning[0].value and not at.sent
+
+
+@pytest.mark.parametrize("board,on", [("pre", True), ("in", False)])
+def test_the_two_feeds_may_disagree_without_the_page_going_round_in_circles(page, monkeypatch, board, on):
+    _live(monkeypatch, state=board, live=on, final=not on)
+    page.session_state["p_w_live"] = "7"
+    at = page.run()
+    assert not at.exception and len(at.sent) <= 2 and at.session_state["w_pace"]["7"] == ("on" if on else "over")
+    assert any("public feed" in c.value for c in at.caption)                     # (the page is drawn to its end)
+
+
+def test_a_pick_from_another_meeting_is_not_shown(page, monkeypatch):
+    _live(monkeypatch)
+    cfg = load_config()
+    me = pk.add_player(cfg, "Jeff")["id"]
+    old = {**page.game, "game_id": "2026_03_HOU_PHI", "week": 3, "gameday": "2030-09-20"}
+    pk.pick(cfg, me, old, "PHI", {"mkt": .75, "sim": .7}, dt.datetime.now(UTC))
+    at = page.run()
+    assert not at.exception and not any("Jeff" in m.value for m in at.markdown)
 
 
 def test_a_simulated_game_is_a_new_one_every_time(page, monkeypatch):

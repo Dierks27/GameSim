@@ -1,6 +1,7 @@
 """Watch: a real game live, a finished one again, or one GridSim makes up, on the 3D field (app/field3d)."""
 from __future__ import annotations
 
+import datetime as dt
 import random
 
 import streamlit as st
@@ -29,8 +30,17 @@ def board() -> list[dict] | None:
         return None
 
 
-def my_pick(home: str, away: str, week: int | None = None) -> str:
-    """'You have the Texans for 40 pts.' for this week's game, if somebody at the table picked it."""
+def _near(a, b) -> bool:
+    """The same game? (Two teams can meet twice in one stadium: a playoff rematch, next season.)"""
+    try:
+        d = [dt.datetime.fromisoformat(str(x).replace("Z", "+00:00")) for x in (a, b)]
+        return abs(d[0] - d[1]) < dt.timedelta(days=3)
+    except (TypeError, ValueError):
+        return False
+
+
+def my_pick(home: str, away: str, kickoff) -> str:
+    """'Jeff has the Texans for 40.' for this very game, if somebody at the table picked it."""
     try:
         doc = pk.load(cfg)
     except pk.Unreadable:
@@ -38,7 +48,7 @@ def my_pick(home: str, away: str, week: int | None = None) -> str:
     out = []
     for gid, picks in doc["picks"].items():
         b = doc["bots"].get(gid) or {}
-        if (b.get("home"), b.get("away")) != (home, away) or (week is not None and b.get("week") != week):
+        if (b.get("home"), b.get("away")) != (home, away) or not _near(b.get("ko"), kickoff):
             continue
         wk = f"{b['season']}-{b['week']:02d}"
         for p in doc["players"]:
@@ -50,13 +60,21 @@ def my_pick(home: str, away: str, week: int | None = None) -> str:
 
 
 ss.setdefault("p_w_mode", LIVE)
-mode = st.segmented_control("What do you want to watch?", [LIVE, REPLAY, SIM], key="p_w_mode", label_visibility="collapsed") or LIVE
+mode = st.segmented_control("What do you want to watch?", [LIVE, REPLAY, SIM], key="p_w_mode", required=True,
+                            label_visibility="collapsed") or LIVE
 
 # ---- live ---------------------------------------------------------------------------------------------------------
 if mode == LIVE:
     games = board()
     if games is None:
-        st.warning(f"{ss.get('w_down', 'The live feed did not answer.')} Replays and simulated games still work.")
+        @st.fragment(run_every=15)
+        def down() -> None:
+            if board() is not None:
+                st.rerun()
+            st.warning(f"{ss.get('w_down', 'The live feed did not answer.')} This page keeps trying by itself. Replays and simulated games "
+                       "still work.")
+
+        down()
         st.stop()
     order = {"in": 0, "post": 1, "pre": 2}
     games = sorted(games, key=lambda g: (order.get(g["state"], 3), str(g.get("kickoff_utc"))))
@@ -67,7 +85,7 @@ if mode == LIVE:
     def label(g: dict) -> str:
         m = f"{nick(g['away'])} at {nick(g['home'])}"
         if g["state"] == "in":
-            return f"🔴 {m} · {g.get('detail') or 'on now'}"
+            return f"🔴 {m} · on now"
         return f"{m} · {'finished' if g['state'] == 'post' else common.clock(g.get('kickoff_utc')) or 'not started'}"
 
     by = {g["espn_id"]: g for g in games}
@@ -75,22 +93,36 @@ if mode == LIVE:
         ss["p_w_live"] = games[0]["espn_id"]
     pick = st.selectbox("Game", list(by), format_func=lambda i: label(by[i]), key="p_w_live")
     g = by[pick]
+    # How often to look again. The list of games and the game itself are two answers that can disagree for a minute at
+    # kickoff and at the end: the pace follows the game's own answer, and each change redraws the page once.
+    pace = ss.setdefault("w_pace", {})
+    known = pace.get(pick) or {"in": "on", "pre": "before"}.get(g["state"], "over")
+    drawn = {i: x["state"] for i, x in by.items()}
 
-    @st.fragment(run_every=8 if g["state"] == "in" else 60 if g["state"] == "pre" else None)
+    @st.fragment(run_every={"on": 8, "before": 30, "down": 15, "over": None}[known])
     def live_field() -> None:
+        def now_is(what: str) -> None:
+            if what != known:
+                pace[pick] = what
+                st.rerun()
+
         try:
             tape = watch.live_tape(pick)
         except watch.LiveUnavailable as ex:
-            st.warning(f"{ex} Trying again by itself.")
+            now_is("down")
+            st.warning(f"{ex} This page keeps trying by itself.")
             return
         tape = {**tape, "empty": f"{nick(g['away'])} at {nick(g['home'])} kicks off {common.clock(g.get('kickoff_utc')) or 'soon'}. "
                                  "Leave this open: the plays show up here by themselves."}
         common.field(tape, f"live-{pick}")
-        if bool(tape.get("live")) != (g["state"] == "in") and tape.get("plays"):
-            st.rerun()                          # it just started, or just ended: refresh at the right pace
+        now_is("on" if tape.get("live") else "over" if tape.get("final") else "before")
+        if known != "over":
+            new = board()                       # another game started or ended: the list above should say so
+            if new and {x["espn_id"]: x["state"] for x in new} != drawn:
+                st.rerun()
 
     live_field()
-    mine = my_pick(g["home"], g["away"])
+    mine = my_pick(g["home"], g["away"], g.get("kickoff_utc"))
     if mine:
         st.markdown(mine)
     elif g["state"] == "pre":
@@ -117,7 +149,9 @@ elif mode == REPLAY:
         st.warning(f"The plays of {season} are not on this PC ({type(ex).__name__}).")
         st.stop()
     if not done:
-        st.info(f"No finished games in {season} yet.")
+        have = cfg.resolve_path(cfg.data["cache_dir"]) / f"pbp_{season}.parquet"
+        st.info(f"No finished games in {season} yet." if have.exists() else
+                f"The plays of {season} are not on this PC. Pick another season.")
         st.stop()
     weeks = sorted({g["week"] for g in done}, reverse=True)
     week = c2.selectbox("Week", weeks, key=f"p_w_week_{season}")

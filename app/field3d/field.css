@@ -1,10 +1,10 @@
 * { box-sizing: border-box; margin: 0; }
 html, body { height: 100%; background: #0d0d0d; color: #f0efec; font: 14px/1.35 system-ui, "Segoe UI", sans-serif; overflow: hidden; }
 body { display: flex; flex-direction: column; border-radius: 14px; }
-#stage { position: relative; flex: 1; min-height: 0; overflow: hidden; border-radius: 14px 14px 0 0; background: #060913; touch-action: none; }
+#stage { position: relative; flex: 1; min-height: 0; overflow: hidden; border-radius: 14px 14px 0 0; background: #060913; touch-action: pan-y; } :fullscreen #stage { touch-action: none; }
 #c { display: block; width: 100%; height: 100%; cursor: grab; }
 #c:active { cursor: grabbing; }
-#fade { position: absolute; inset: 0; background: #04060c; opacity: 0; pointer-events: none; transition: opacity .22s; }
+#fade { position: absolute; inset: 0; background: #04060c; opacity: 0; pointer-events: none; transition: opacity .22s; } #fade.hold { opacity: 1 !important; }
 #top { position: absolute; left: 12px; right: 12px; top: 12px; display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; pointer-events: none; }
 #bug { display: flex; flex-wrap: wrap; background: rgba(10,12,20,.88); border-radius: 10px; overflow: hidden; box-shadow: 0 4px 18px rgba(0,0,0,.45); font-variant-numeric: tabular-nums; }
 #bug > div { display: flex; align-items: center; gap: 8px; padding: 6px 12px; min-height: 40px; }
@@ -35,11 +35,11 @@ body { display: flex; flex-direction: column; border-radius: 14px; }
 #guess[hidden] { display: none; }
 #guess button { font-size: 15px; font-weight: 700; padding: 9px 18px; }
 #dock { background: #15161b; padding: 8px 12px 10px; border-radius: 0 0 14px 14px; }
-#tl { position: relative; height: 40px; cursor: pointer; background: #0d0e12; border-radius: 6px; overflow: hidden; touch-action: none; }
+#tl { position: relative; height: 40px; cursor: pointer; background: #0d0e12; border-radius: 6px; overflow: hidden; touch-action: pan-y; }
 #tl svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 #marks i { position: absolute; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; border: 1.5px solid #fff; }
 #head { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #ffd84d; }
-#tl .l { position: absolute; right: 6px; top: 11px; font-size: 11px; padding: 1px 7px; border-radius: 6px; background: rgba(10,12,20,.82); color: #f0efec; pointer-events: none; } #tl .l:empty { display: none; } #marks i { transition: opacity .3s; }
+#tl .l { position: absolute; right: 6px; top: 11px; font-size: 11px; padding: 1px 7px; border-radius: 6px; background: rgba(10,12,20,.82); color: #f0efec; pointer-events: none; } #tl .l:empty { display: none; }
 #ctl { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
 #ctl .gap { flex: 1; }
 button { font: inherit; color: #f0efec; background: #2a2c34; border: 1px solid #3a3d47; border-radius: 8px; padding: 6px 12px; min-height: 36px; cursor: pointer; }
