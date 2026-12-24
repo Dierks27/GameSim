@@ -1,0 +1,293 @@
+"""Beat GridSim: picks close at kickoff, points follow the market's chance, nobody's result can be changed afterwards."""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+from gridsim import pickem as pk
+from gridsim import userdata
+from gridsim.config import load_config
+from gridsim.live import ET
+
+UTC = dt.timezone.utc
+NOW = dt.datetime(2026, 12, 24, 15, 0, tzinfo=UTC)
+APP = Path(__file__).resolve().parent.parent / "app"
+
+
+@pytest.fixture
+def cfg(tmp_path, monkeypatch):
+    monkeypatch.setenv("GRIDSIM_DATA", str(tmp_path / "GridSim Data"))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    return load_config()
+
+
+def game(away, home, hours=5.0, week=16, score=None, now=NOW, **kw):
+    ko = (now + dt.timedelta(hours=hours)).astimezone(ET)
+    return {"game_id": f"2026_{week:02d}_{away}_{home}", "season": 2026, "week": week, "home_team": home, "away_team": away,
+            "gameday": ko.strftime("%Y-%m-%d"), "gametime": ko.strftime("%H:%M"), "home_score": score and score[1],
+            "away_score": score and score[0], "home_moneyline": None, "away_moneyline": None, "spread_line": None, **kw}
+
+
+def ch(mkt, sim=None):
+    return {"mkt": mkt, "sim": sim}
+
+
+def final(g, away, home):
+    return {**g, "away_score": away, "home_score": home}
+
+
+def test_points_make_every_side_worth_the_same_on_average():
+    assert [pk.points_for(p) for p in (0.8, 0.5, 0.2, 0.1, 0.02, 0.99)] == [12, 20, 50, 100, 100, 11]
+    for p in (0.12, 0.3, 0.5, 0.7, 0.9):
+        assert p * pk.points_for(p) == pytest.approx(10, abs=0.5)
+
+
+def test_the_markets_chance_comes_from_kalshi_then_the_moneyline_then_the_spread():
+    g = game("DET", "KC", home_moneyline=-150, away_moneyline=130, spread_line=3.0)
+    quote = lambda m: {"mid": m, "yes_bid": m - .01, "yes_ask": m + .01}  # noqa: E731
+    assert pk.market_chance(g, {"moneyline": {"KC": quote(.70), "DET": quote(.32)}}) == pytest.approx(.70 / 1.02)
+    assert pk.market_chance(g, {"moneyline": {"DET": quote(.32)}}) == pytest.approx(.68)
+    assert pk.market_chance(g, {"moneyline": {"KC": {"mid": .7, "yes_bid": None, "yes_ask": .7}}}) == pytest.approx(.58, abs=.02)
+    assert pk.market_chance({**g, "home_moneyline": None}) == pytest.approx(.597, abs=.01)
+    assert pk.market_chance({**g, "home_moneyline": None, "spread_line": None}) is None
+
+
+def test_players_join_with_a_name_of_their_own(cfg):
+    a = pk.add_player(cfg, "  Big   Dog ")
+    assert a["name"] == "Big Dog" and pk.load(cfg)["players"] == [a]
+    for bad in ("", "   ", "big dog", "GRIDSIM", "the market"):
+        with pytest.raises(ValueError):
+            pk.add_player(cfg, bad)
+    b = pk.add_player(cfg, "x" * 60)
+    assert len(b["name"]) == pk.MAX_NAME and b["icon"] != a["icon"]
+    for i in range(pk.MAX_PLAYERS - 2):
+        pk.add_player(cfg, f"p{i}")
+    with pytest.raises(ValueError, match="full"):
+        pk.add_player(cfg, "one more")
+
+
+def test_picks_close_at_kickoff_and_keep_the_points_they_were_made_at(cfg):
+    me = pk.add_player(cfg, "Me")["id"]
+    g = game("HOU", "PHI")
+    got = pk.pick(cfg, me, g, "HOU", ch(.75, .8), NOW)
+    assert got["points"] == 40 and got["p"] == .25
+    pk.pick(cfg, me, g, "HOU", ch(.60), NOW)                                    # the line moved: the same pick keeps its price
+    assert pk.load(cfg)["picks"][g["game_id"]][me]["points"] == 40
+    pk.pick(cfg, me, g, "PHI", ch(.60), NOW)                                    # a new pick gets today's
+    assert pk.load(cfg)["picks"][g["game_id"]][me]["points"] == pk.points_for(.60)
+    later = NOW + dt.timedelta(hours=5, minutes=1)
+    for team in ("HOU", None):
+        with pytest.raises(ValueError, match="kicked off"):
+            pk.pick(cfg, me, g, team, ch(.6), later)
+    with pytest.raises(ValueError, match="kicked off"):
+        pk.pick(cfg, me, game("A", "B", score=(1, 2)), "A", ch(.6), NOW)
+    with pytest.raises(ValueError, match="does not play"):
+        pk.pick(cfg, me, g, "DAL", ch(.6), NOW)
+    with pytest.raises(ValueError, match="no line"):
+        pk.pick(cfg, me, game("NE", "NYJ"), "NE", ch(None, .5), NOW)
+    with pytest.raises(ValueError, match="not in the game"):
+        pk.pick(cfg, "nobody", g, "HOU", ch(.6), NOW)
+    assert pk.pick(cfg, me, g, None, ch(.6), NOW) is None and pk.load(cfg)["picks"] == {}
+
+
+def test_one_double_a_week_and_it_is_spent_at_its_kickoff(cfg):
+    me = pk.add_player(cfg, "Me")["id"]
+    early, late = game("HOU", "PHI", 2), game("GB", "CHI", 30)
+    gs = [early, late]
+    with pytest.raises(ValueError, match="Pick a winner first"):
+        pk.set_double(cfg, me, early, gs, NOW)
+    for g in gs:
+        pk.pick(cfg, me, g, g["home_team"], ch(.5), NOW)
+    pk.set_double(cfg, me, early, gs, NOW)
+    pk.set_double(cfg, me, late, gs, NOW)
+    assert pk.load(cfg)["doubles"] == {"2026-16": {me: late["game_id"]}}
+    pk.set_double(cfg, me, early, gs, NOW)
+    after = NOW + dt.timedelta(hours=3)
+    for g in gs:
+        with pytest.raises(ValueError, match="already"):
+            pk.set_double(cfg, me, g, gs, after)
+    assert pk.load(cfg)["doubles"]["2026-16"][me] == early["game_id"]
+    # taking a pick back takes its double with it
+    pk.pick(cfg, me, early, None, ch(.5), NOW)
+    assert pk.load(cfg)["doubles"]["2026-16"] == {}
+
+
+def test_the_bots_picks_follow_the_news_until_kickoff_and_then_freeze(cfg):
+    pk.add_player(cfg, "Me")
+    g = game("HOU", "PHI")
+    pk.note_week(cfg, [g], {g["game_id"]: ch(.6, .7)}, NOW)
+    pk.note_week(cfg, [g], {g["game_id"]: ch(.45, None)}, NOW)                   # sims being redone: the last one stays
+    b = pk.load(cfg)["bots"][g["game_id"]]
+    assert (b["p_mkt"], b["p_sim"]) == (.45, .7)
+    pk.note_week(cfg, [g], {g["game_id"]: ch(.9, .1)}, NOW + dt.timedelta(hours=6))
+    assert pk.load(cfg)["bots"][g["game_id"]] == b
+    s, m = pk.bot_pick(pk.GRIDSIM, b), pk.bot_pick(pk.MARKET, b)
+    assert (s["team"], s["points"], s["own"]) == ("PHI", pk.points_for(.45), .7) and (m["team"], m["points"]) == ("HOU", 18)
+    assert pk.bot_pick(pk.GRIDSIM, {**b, "p_sim": None}) is None and pk.bot_pick(pk.MARKET, None) is None
+
+
+def _week(cfg, sims=(.4, .4, .4, .4, .4)):
+    """Two players, five games they both could pick; home teams at 75% on the market."""
+    a, b = pk.add_player(cfg, "Ann")["id"], pk.add_player(cfg, "Bob")["id"]
+    gs = [game(x, y, 5 + i) for i, (x, y) in enumerate((("HOU", "PHI"), ("GB", "CHI"), ("BUF", "DEN"), ("LA", "SEA"), ("CIN", "IND")))]
+    for g, s in zip(gs, sims):
+        pk.pick(cfg, a, g, g["away_team"], ch(.75, s), NOW)                      # Ann: every underdog, 40 each
+    pk.pick(cfg, b, gs[0], "PHI", ch(.75, sims[0]), NOW)                         # Bob: one favorite, 13
+    pk.set_double(cfg, a, gs[1], gs, NOW)
+    return a, b, gs
+
+
+def test_the_score_counts_doubles_misses_ties_and_skipped_games(cfg):
+    a, b, gs = _week(cfg)
+    done = [final(gs[0], 10, 20), final(gs[1], 21, 20), final(gs[2], 17, 17), final(gs[3], 30, 3), gs[4]]
+    t = pk.score(pk.load(cfg), done, 2026)
+    P = {p["id"]: p for p in t["players"]}
+    assert (P[a]["points"], P[a]["right"], P[a]["wrong"], P[a]["ties"], P[a]["pending"]) == (120, 2, 1, 1, 1)
+    assert P[a]["streak"] == 2 and P[a]["upsets"] == 2 and P[a]["best"]["got"] == 80
+    assert (P[b]["points"], P[b]["right"], P[b]["missed"]) == (13, 1, 3)
+    # GridSim (40% home) also took every underdog, and doubles one of them; The Market took every favorite
+    assert P[pk.GRIDSIM]["right"] == 2 and P[pk.MARKET]["right"] == 1
+    assert sum(r["double"] for r in P[pk.GRIDSIM]["results"]) == sum(r["double"] for r in P[pk.MARKET]["results"]) == 1
+    assert t["players"][0]["points"] == max(p["points"] for p in t["players"])
+    assert t["in_play"] == 5 and t["final"] == 4 and not t["weeks"][16]["done"] and t["weeks"][16]["winners"] == []
+    assert pk.score(pk.load(cfg), done, 2025)["in_play"] == 0
+
+
+def test_a_finished_week_has_a_winner_and_trophies(cfg):
+    a, b, gs = _week(cfg, sims=(.8,) * 5)                                         # GridSim on every favorite
+    done = [final(g, 24, 10) for g in gs]                                         # every underdog wins
+    t = pk.score(pk.load(cfg), done, 2026)
+    P = {p["id"]: p for p in t["players"]}
+    assert t["weeks"][16]["winners"] == [a] and P[a]["weeks_won"] == 1 and P[a]["points"] == 240 and t["players"][0]["id"] == a
+    assert set(P[a]["trophies"]) == {"first", "upset", "hot", "double", "robot", "bank", "both", "perfect", "century"}
+    assert P[b]["trophies"] == [] and "trophies" in P[pk.GRIDSIM] and P[pk.GRIDSIM]["points"] == 0
+    # nobody scores: nobody wins the week
+    t = pk.score(pk.load(cfg), [final(g, 3, 3) for g in gs], 2026)
+    assert t["weeks"][16]["done"] and t["weeks"][16]["winners"] == []
+
+
+def test_results_are_news_once(cfg):
+    a, _, gs = _week(cfg)
+    done = [final(gs[0], 24, 10), *gs[1:]]
+    doc = pk.load(cfg)
+    me = next(p for p in pk.score(doc, done, 2026)["players"] if p["id"] == a)
+    assert [r["game_id"] for r in pk.news(doc, me)] == [gs[0]["game_id"]]
+    pk.mark_seen(cfg, a, [gs[0]["game_id"]])
+    assert pk.news(pk.load(cfg), me) == []
+
+
+def test_gridsim_always_has_something_to_say(cfg):
+    a, _, gs = _week(cfg)
+    doc = pk.load(cfg)
+    for k in range(6):
+        for win in (True, False):
+            done = [final(g, 24, 10) if win else final(g, 10, 24) for g in gs[:k]] + gs[k:]
+            t = pk.score(doc, done, 2026)
+            line = pk.banter(t, next(p for p in t["players"] if p["id"] == a))
+            assert 10 < len(line) < 140 and "--" not in line and line == pk.banter(t, next(p for p in t["players"] if p["id"] == a))
+
+
+def test_an_unreadable_file_is_never_written_over(cfg):
+    pk.add_player(cfg, "Me")
+    pk.path(cfg).write_text("{ half a file", encoding="utf-8")
+    for fn in (lambda: pk.load(cfg), lambda: pk.add_player(cfg, "You")):
+        with pytest.raises(pk.Unreadable):
+            fn()
+    assert pk.path(cfg).read_text(encoding="utf-8") == "{ half a file"
+
+
+def test_the_game_is_in_backups_and_comes_back_without_changing_your_picks(cfg, tmp_path):
+    assert pk.path(cfg).is_relative_to(userdata.data_dir()) and "game" in userdata.DATA_ITEMS
+    a, b, gs = _week(cfg)
+    old = tmp_path / "old" / "game"
+    old.mkdir(parents=True)
+    other = pk.load(cfg)
+    other["players"].append({"id": "zz", "name": "Zoe", "icon": "🦁"})
+    other["picks"][gs[0]["game_id"]] = {a: {"team": "PHI", "p": .75, "points": 13, "at": "x"}, "zz": {"team": "HOU", "p": .25, "points": 40, "at": "x"}}
+    (old / "pickem.json").write_text(json.dumps(other), encoding="utf-8")
+    rep = userdata.import_folder(tmp_path / "old", cfg, verbose=False)
+    assert not rep["failed"] and rep["records added"] == 2
+    doc = pk.load(cfg)
+    assert [p["name"] for p in doc["players"]] == ["Ann", "Bob", "Zoe"]
+    assert doc["picks"][gs[0]["game_id"]][a]["team"] == "HOU" and doc["picks"][gs[0]["game_id"]]["zz"]["team"] == "HOU"
+
+
+# ---- the page ----------------------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def page(cfg, monkeypatch):
+    import streamlit as st
+    import streamlit.delta_generator as dg
+    from streamlit.testing.v1 import AppTest
+
+    from gridsim import api
+    monkeypatch.syspath_prepend(str(APP))
+    st.cache_data.clear()
+    dg._use_warning_has_been_displayed = True
+    now = dt.datetime.now(UTC)
+    gs = [game("HOU", "PHI", 6, now=now), game("GB", "CHI", 30, now=now), game("BUF", "DEN", 31, now=now),
+          game("SF", "KC", -4, now=now)]
+    probs = {g["game_id"]: ch(.75, .4) for g in gs[:2]} | {gs[2]["game_id"]: ch(None, None), gs[3]["game_id"]: ch(.5, .5)}
+    monkeypatch.setattr(api, "week_slate", lambda c, s=None, w=None: (2026, 16, gs))
+    monkeypatch.setattr(pk, "chances", lambda *a: probs)
+    from gridsim import data
+    import polars as pl
+    monkeypatch.setattr(data, "load_schedules", lambda *a, **k: pl.DataFrame(gs, infer_schema_length=None))
+    at = AppTest.from_file(str(APP / "pages" / "beat_gridsim.py"), default_timeout=60)
+    at.session_state["_via_app"] = True
+    at.session_state["set_season"] = 2026
+    at.gs = gs
+    yield at
+    st.cache_data.clear()
+    sys.modules.pop("common", None)
+
+
+def _press(at, start):
+    b = next(b for b in at.button if b.label.startswith(start))
+    b.click().run()
+    assert not at.exception, [x.value for x in at.exception]
+
+
+def _said(at):
+    return "\n".join([el.value for k in ("markdown", "caption", "info", "error", "success") for el in getattr(at, k)]
+                     + [h.proto.body for h in at.html])
+
+
+def test_the_page_from_joining_to_a_doubled_pick(page, cfg):
+    at = page.run()
+    assert not at.exception, [x.value for x in at.exception]
+    at.text_input(key="bg_name1").set_value("Jeff")
+    _press(at, "Let's play")
+    said = _said(at)
+    assert "GridSim has picked. Make yours to see it." in said and "Texans 60%" not in said         # no peeking
+    assert "No line for" in said and "picks are closed" in said
+    _press(at, "**Texans**")
+    doc = pk.load(cfg)
+    me = doc["players"][0]["id"]
+    assert doc["picks"] == {at.gs[0]["game_id"]: {me: doc["picks"][at.gs[0]["game_id"]][me]}}
+    assert doc["picks"][at.gs[0]["game_id"]][me]["points"] == 40
+    assert "Texans 60%" in _said(at) and "Eagles 75%" in _said(at)                                   # now it shows
+    _press(at, "💥 Double it")
+    assert any(b.label == "✔ **Texans**  \n80 pts" for b in at.button) and pk.load(cfg)["doubles"]["2026-16"][me] == at.gs[0]["game_id"]
+    _press(at, "✔ **Texans**")
+    assert pk.load(cfg)["picks"] == {}
+
+
+def test_the_page_shows_results_and_refuses_a_broken_file(page, cfg):
+    me = pk.add_player(cfg, "Jeff")["id"]
+    g = page.gs[0]
+    pk.pick(cfg, me, g, "HOU", ch(.75, .4))
+    g.update(away_score=24, home_score=17)
+    at = page.run()
+    assert not at.exception, [x.value for x in at.exception]
+    assert "1 of 1 right since your last visit: +40 pts." in _said(at) and "You called the Texans" in _said(at)
+    at.run()
+    assert "since your last visit" not in _said(at)
+    pk.path(cfg).write_text("oops", encoding="utf-8")
+    at.run()
+    assert not at.exception and "cannot be read" in _said(at)

@@ -28,6 +28,21 @@ def landing() -> None:
         games = []
         st.warning(f"Schedule not downloaded yet ({e}). Open **Weekly routine** and press **Refresh data**, then reload this page.")
 
+    # ---- the game ----
+    with st.container(border=True):
+        g1, g2 = st.columns([4, 1], vertical_alignment="center")
+        g1.markdown("#### 🏆 Beat GridSim")
+        try:
+            from gridsim import pickem
+            doc = pickem.load(common.cfg())
+            left = [g for g in games if not pickem.started(g) and not doc["picks"].get(g["game_id"])]
+            g1.caption((f"{len(left)} game{'' if len(left) == 1 else 's'} of week {week} still to pick. " if left else
+                        "Your picks are in. " if games and doc["players"] else "")
+                       + "Pick the winners, long shots are worth more. You against GridSim and the betting market, no money.")
+        except Exception:
+            g1.caption("Pick the winners, long shots are worth more. You against GridSim and the betting market, no money.")
+        g2.page_link(common.PICKEM_PAGE, label="Play", icon=":material/trophy:")
+
     # ---- where things stand right now ----
     if season is not None:
         wb = common.week_board(s["season"], s["week"])
@@ -210,7 +225,8 @@ def update_check_button() -> None:
 
 
 pages = {
-    "": [st.Page(landing, title="Home", icon=":material/home:", default=True)],
+    "": [st.Page(landing, title="Home", icon=":material/home:", default=True),
+         st.Page(common.PICKEM_PAGE, title="Beat GridSim", icon=":material/trophy:")],
     "This week": [
         st.Page(common.WEEK_PAGE, title="This Week", icon=":material/calendar_month:"),
         st.Page(common.GAME_PAGE, title="Game", icon=":material/sports_football:"),

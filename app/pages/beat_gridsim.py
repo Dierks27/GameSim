@@ -1,0 +1,311 @@
+"""Beat GridSim: pick winners before kickoff, long shots are worth more. No money: see gridsim/pickem.py for the rules."""
+from __future__ import annotations
+
+import datetime as dt
+
+import streamlit as st
+
+import common
+
+common.via_app(common.PICKEM_PAGE)
+from gridsim import markets
+from gridsim import pickem as pk
+from gridsim.live import kickoff_utc
+
+hr = common.hr
+e = hr.esc
+ss = st.session_state
+s = common.settings()
+cfg = common.cfg()
+FULL = {v: k for k, v in markets.ODDS_NAMES.items()}
+COLOR = {"ARI": "#97233F", "ATL": "#A71930", "BAL": "#4B3BB0", "BUF": "#1D5BC1", "CAR": "#0085CA", "CHI": "#C83803",
+         "CIN": "#FB4F14", "CLE": "#B0441C", "DAL": "#2A6DB0", "DEN": "#FB4F14", "DET": "#0076B6", "GB": "#2F6B4F",
+         "HOU": "#A71930", "IND": "#1F5FB0", "JAX": "#00839C", "KC": "#E31837", "LA": "#2456C8", "LAC": "#0080C6",
+         "LV": "#8C9399", "MIA": "#008E97", "MIN": "#6B3FA0", "NE": "#C60C30", "NO": "#A8925E", "NYG": "#1F4FC0",
+         "NYJ": "#1F8A5B", "PHI": "#0B6E6E", "PIT": "#C79A0B", "SEA": "#4F9A2A", "SF": "#AA0000", "TB": "#D50A0A",
+         "TEN": "#4B92DB", "WAS": "#7E2A2A"}
+
+
+def nick(team: str) -> str:
+    return FULL.get(team, team).split()[-1]
+
+
+def kick(g: dict) -> str:
+    return common.clock(kickoff_utc(g)) or "time not set"
+
+
+def pts(n: int) -> str:
+    return f"{n} pt{'' if n == 1 else 's'}"
+
+
+st.html(f"""<style>
+.gs .bg-row {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin: 4px 0 10px; }}
+.gs .bg-p {{ background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 10px 14px; }}
+.gs .bg-p.me {{ border-color: var(--home); box-shadow: 0 0 0 1px var(--home); }}
+.gs .bg-p .nm {{ font-weight: 650; font-size: 15px; overflow-wrap: anywhere; }}
+.gs .bg-p .pt {{ font-size: 30px; font-weight: 750; line-height: 1.15; }}
+.gs .bg-p .pt small {{ font-size: 13px; font-weight: 400; color: var(--muted); }}
+.gs .bg-p .sub2 {{ color: var(--ink2); font-size: 12.5px; }}
+.gs .bg-say {{ background: var(--raised); border: 1px solid var(--border); border-radius: 14px; padding: 10px 14px; font-size: 15px; margin: 2px 0 10px; }}
+.gs .bg-g {{ display: flex; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--muted); }}
+.gs .bg-rev {{ font-size: 13.5px; color: var(--ink2); margin: 0; }}
+.gs .bg-ok {{ color: #0ca30c; font-weight: 650; }} .gs .bg-no {{ color: #d9534f; font-weight: 650; }}
+.gs .bg-tr {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }}
+.gs .bg-t {{ background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 10px 14px; }}
+.gs .bg-t .ic {{ font-size: 28px; }} .gs .bg-t.off {{ opacity: .38; filter: grayscale(1); }}
+[class*="st-key-pk_"] button {{ min-height: 62px; border-radius: 12px; }}
+[class*="st-key-pk_"] button p {{ font-size: 15px; line-height: 1.25; }}
+{"".join(f'[class*="st-key-pk_"][class*="_t{t}"] button {{ border-left: 9px solid {c}; }} [class*="st-key-pk_"][class*="_t{t}_on"] button {{ background: {c}; border-color: {c}; color: #fff; }}' for t, c in COLOR.items())}
+</style>""")
+common.page_header("Beat GridSim", "Pick the winners before kickoff. Long shots are worth more points. No money, just "
+                                   "bragging rights.")
+
+try:
+    season, week, games = common.slate(s["season"], s["week"])
+except Exception as ex:
+    st.error(f"Could not load the schedule ({ex}). Open **Weekly routine** and press **Refresh data**, then come back.")
+    st.stop()
+try:
+    doc = pk.load(cfg)
+except pk.Unreadable as ex:
+    st.error(f"The file with your picks cannot be read, so nothing is shown and nothing is changed: {ex}. "
+             "*Settings → Your data* can bring it back from a backup.")
+    st.stop()
+
+
+# ---- the players --------------------------------------------------------------------------------------------------
+
+def join(first: bool) -> None:
+    with st.form("bg_join" if first else "bg_add", clear_on_submit=True, border=first):
+        name = st.text_input("What should we call you?" if first else "Name", max_chars=pk.MAX_NAME, key="bg_name1" if first else "bg_name2")
+        icon = st.radio("Pick your badge", pk.ICONS, horizontal=True, key="bg_icon1" if first else "bg_icon2")
+        if st.form_submit_button("Let's play" if first else "Join the game", type="primary"):
+            try:
+                ss["p_bg_me"] = pk.add_player(cfg, name, icon)["id"]
+            except ValueError as err:
+                st.error(str(err))
+            else:
+                st.rerun()
+
+
+RULES = f"""
+- **Pick the winner** of any game before it kicks off. Change your mind as often as you like until then.
+- **The bigger the long shot, the bigger the points.** An 80% favorite is worth {pk.points_for(.8)}, a coin flip
+  {pk.points_for(.5)}, a 30% underdog {pk.points_for(.3)} and a 10% miracle {pk.points_for(.1)}. A wrong pick costs nothing.
+- **Over a season no side is the easy one.** Favorites pay small and often, underdogs big and rarely, and it evens out. To
+  pull ahead you have to be right about something.
+- **One double a week.** Press 💥 on the pick you like best and it counts twice.
+- **You play against** 🤖 **GridSim**, which picks whoever wins more of its simulations, and 🏦 **The Market**, which picks the
+  betting favorite. Each doubles one game a week too. They only play the games that you, or somebody at the table, picked.
+- **GridSim's pick stays hidden until you have made yours.** No peeking.
+- **Points are fixed when you pick.** A tie counts for nobody. Results come in by themselves once GridSim has the final score.
+"""
+
+if not doc["players"]:
+    a, b = st.columns([3, 4])
+    with a:
+        join(True)
+    with b:
+        st.markdown("##### How it works")
+        st.markdown(RULES)
+    st.stop()
+
+ids = [p["id"] for p in doc["players"]]
+label = {p["id"]: f"{p.get('icon', '')} {p['name']}" for p in doc["players"]}
+if ss.get("p_bg_me") not in ids:
+    ss["p_bg_me"] = ids[0]
+c1, c2 = st.columns([5, 1], vertical_alignment="bottom")
+with c1:
+    if len(ids) > 1:
+        st.radio("Who is picking?", ids, format_func=label.get, horizontal=True, key="p_bg_me")
+with c2:
+    with st.popover("Add a player", icon=":material/person_add:", width="stretch"):
+        join(False)
+me_id = ss["p_bg_me"]
+
+# ---- the numbers --------------------------------------------------------------------------------------------------
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def _chances(season: int, week: int, stamp: str) -> dict:
+    return pk.chances(common.cfg(), season, week, common.slate(season, week)[2])
+
+
+now = dt.datetime.now(dt.timezone.utc)
+try:
+    ch = _chances(season, week, cfg.hash)
+except Exception:                                  # (no line and no simulation: the page still shows the score)
+    ch = {}
+open_games = [g for g in games if not pk.started(g, now)]
+try:
+    pk.note_week(cfg, open_games, ch, now)
+    doc = pk.load(cfg)
+except OSError as ex:
+    st.warning(f"GridSim could not save to the data folder just now ({type(ex).__name__}); your picks may not be kept.")
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def _season_games(season: int) -> list[dict]:
+    import polars as pl
+
+    from gridsim.data import load_schedules
+    return load_schedules(common.cfg()).filter(pl.col("season") == season).to_dicts()
+
+
+tab = pk.score(doc, _season_games(season), season)
+me = next(p for p in tab["players"] if p["id"] == me_id)
+mine = {gid: d.get(me_id) for gid, d in doc["picks"].items() if d.get(me_id)}
+wkey = f"{season}-{week:02d}"
+double = (doc["doubles"].get(wkey) or {}).get(me_id)
+
+# results since the last visit
+fresh = pk.news(doc, me)
+if fresh:
+    pk.mark_seen(cfg, me_id, [r["game_id"] for r in fresh])
+    won = [r for r in fresh if r["won"] is True]
+    got = sum(r["got"] for r in won)
+    big = max(won, key=lambda r: r["got"], default=None)
+    head = f"**{len(won)} of {len(fresh)} right since your last visit: +{pts(got)}.**"
+    if big and (big["p"] <= pk.UPSET or big["double"]):
+        head += f" {'💥 Your double on the ' if big['double'] else '😱 You called the '}{nick(big['team'])}: +{big['got']}!"
+        st.balloons()
+    (st.success if won else st.info)(head + ("" if won else " Shake it off."))
+
+st.html(f'<div class="gs"><div class="bg-say">🤖 <b>GridSim:</b> {e(pk.banter(tab, me))}</div></div>')
+
+
+def streak(n: int) -> str:
+    return f" · 🔥 {n} in a row" if n >= 3 else f" · 🧊 {-n} misses in a row" if n <= -3 else ""
+
+
+cards = "".join(
+    f'<div class="bg-p{" me" if p["id"] == me_id else ""}"><div class="nm">{"🥇" if i == 0 and tab["final"] else ""} {e(p.get("icon", ""))} '
+    f'{e(p["name"])}</div><div class="pt">{p["points"]} <small>points</small></div><div class="sub2">{p["right"]} right, '
+    f'{p["wrong"]} wrong{e(streak(p["streak"]))}</div></div>' for i, p in enumerate(tab["players"]))
+st.html(f'<div class="gs"><div class="bg-row">{cards}</div></div>')
+
+t_pick, t_table, t_trophy, t_rules = st.tabs([f"Week {week} picks", "Season so far", "Trophies", "How it works"])
+
+# ---- picking ------------------------------------------------------------------------------------------------------
+
+
+def do(fn, *a) -> None:
+    try:
+        fn(*a)
+    except (ValueError, OSError) as err:
+        ss["bg_err"] = str(err) if isinstance(err, ValueError) else f"Could not save that ({type(err).__name__}). Try again."
+
+
+def result_line(g: dict, p: dict | None, dbl: bool) -> str:
+    """After kickoff: the score, the pick, and what the others had."""
+    fin = g.get("home_score") is not None
+    out = (f'Final: {e(g["away_team"])} {g["away_score"]}, {e(g["home_team"])} {g["home_score"]}' if fin
+           else "Kicked off: picks are closed, waiting for the final score")
+    r = next((r for r in me["results"] if r["game_id"] == g["game_id"]), None)
+    if r is None:
+        return out + '<br><span class="muted">You did not pick this one.</span>'
+    if r["won"] is None:
+        return out + f'<br>Your pick: <b>{e(nick(r["team"]))}</b> for {pts(r["points"])}{" 💥" if dbl else ""}'
+    if r["won"] == "tie":
+        return out + "<br>A tie: no points for anybody."
+    return out + (f'<br><span class="bg-ok">✔ {e(nick(r["team"]))}: +{r["got"]}{" 💥" if dbl else ""}</span>' if r["won"]
+                  else f'<br><span class="bg-no">✘ {e(nick(r["team"]))}</span>')
+
+
+def others(gid: str) -> str:
+    """What everybody else picked (shown once you have picked, or the game has started)."""
+    out = []
+    for b in (pk.GRIDSIM, pk.MARKET):
+        x = pk.bot_pick(b, doc["bots"].get(gid))
+        out.append(f'{pk.BOTS[b]["icon"]} {e(nick(x["team"]))} {100 * x["own"]:.0f}%' if x else f'{pk.BOTS[b]["icon"]} no pick yet')
+    for p in doc["players"]:
+        x = (doc["picks"].get(gid) or {}).get(p["id"])
+        if p["id"] != me_id and x:
+            out.append(f'{e(p.get("icon", ""))} {e(nick(x["team"]))}')
+    return " · ".join(out)
+
+
+with t_pick:
+    if ss.get("bg_err"):
+        st.error(ss.pop("bg_err"))
+    n_open, n_done = len(open_games), sum(g["game_id"] in mine for g in games)
+    left = [g for g in open_games if g["game_id"] not in mine]
+    first = min((kickoff_utc(g) for g in open_games if kickoff_utc(g)), default=None)
+    if open_games:
+        st.progress(n_done / max(len(games), 1), text=f"{n_done} of {len(games)} picked"
+                    + (f" · {len(left)} still open to you" if left else " · all set")
+                    + (f" · next kickoff {common.clock(first)}" if first else "")
+                    + (" · 💥 double used" if double else " · 💥 double still to use"))
+    else:
+        st.caption("Every game of this week has kicked off. The next week opens here once this one is finished; earlier weeks are "
+                   "under *Settings → Week* on the left.")
+    order = sorted(games, key=lambda g: (pk.started(g, now), str(g.get("gameday")), str(g.get("gametime"))))
+    for i in range(0, len(order), 2):
+        for col, g in zip(st.columns(2), order[i:i + 2]):
+            gid, H, A = g["game_id"], g["home_team"], g["away_team"]
+            cur, c = mine.get(gid), ch.get(gid) or {}
+            with col, st.container(border=True):
+                place = "neutral site" if g.get("location") == "Neutral" else f"at {FULL.get(H, H).rsplit(' ', 1)[0]}"
+                st.html(f'<div class="gs"><div class="bg-g"><span>{e(kick(g))}</span><span>{e(place)}</span></div></div>')
+                if pk.started(g, now):
+                    st.html(f'<div class="gs"><div class="gc-teams">{e(nick(A))} @ {e(nick(H))}</div><p class="bg-rev">'
+                            f'{result_line(g, cur, double == gid)}</p><p class="bg-rev">{others(gid)}</p></div>')
+                    continue
+                if c.get("mkt") is None:
+                    st.html(f'<div class="gs"><div class="gc-teams">{e(nick(A))} @ {e(nick(H))}</div><p class="bg-rev">No line for '
+                            "this game yet, so it has no points. It opens as soon as there is one.</p></div>")
+                    if cur:
+                        st.caption(f"Your pick: **{nick(cur['team'])}** for {pts(cur['points'])}")
+                    continue
+                for bc, team, p in zip(st.columns(2), (A, H), (1 - c["mkt"], c["mkt"])):
+                    on = bool(cur) and cur["team"] == team
+                    worth = (cur["points"] if on else pk.points_for(p)) * (2 if on and double == gid else 1)
+                    bc.button(f"{'✔ ' if on else ''}**{nick(team)}**  \n{pts(worth)}", key=f"pk_{gid}_t{team}{'_on' if on else ''}",
+                              width="stretch", on_click=do, args=(pk.pick, cfg, me_id, g, None if on else team, c),
+                              help="Tap again to take your pick back" if on else f"{100 * p:.0f}% according to the market")
+                if cur:
+                    r1, r2 = st.columns([3, 2], vertical_alignment="center")
+                    r1.html(f'<div class="gs"><p class="bg-rev">{others(gid)}</p></div>')
+                    r2.button("💥 Doubled" if double == gid else "💥 Double it", key=f"dbl_{gid}", width="stretch",
+                              type="primary" if double == gid else "tertiary", on_click=do,
+                              args=(pk.set_double, cfg, me_id, g, games), help="One pick a week counts twice")
+                else:
+                    st.html('<div class="gs"><p class="bg-rev muted">🤖 GridSim has picked. Make yours to see it.</p></div>')
+
+# ---- the season ---------------------------------------------------------------------------------------------------
+with t_table:
+    if not tab["in_play"]:
+        st.info(f"No picks in {season} yet. Make one and the season starts.")
+    else:
+        common.table([{"": f"{p.get('icon', '')} {p['name']}", "points": p["points"], "right": p["right"], "wrong": p["wrong"],
+                       "right %": 100 * p["right"] / (p["right"] + p["wrong"]) if p["right"] + p["wrong"] else None,
+                       "weeks won": p["weeks_won"], "best streak": p["best_streak"], "underdogs hit": p["upsets"],
+                       "best pick": f"{nick(p['best']['team'])} +{p['best']['got']}" if p["best"] else None}
+                      for p in tab["players"]], fmt={"right %": "%.0f"}, hide={"best streak": 3, "underdogs hit": 3, "best pick": 2},
+                     help={"weeks won": "Most points over the games in play that week, once they are all finished (shared when level).",
+                           "underdogs hit": f"Right picks on a team the market gave {100 * pk.UPSET:.0f}% or less."})
+        st.caption(f"{tab['final']} of {tab['in_play']} games in play are finished. A game is in play when somebody at the table picked it.")
+        names = {p["id"]: p["name"] for p in tab["players"]}
+        rows = [{"week": wk, "games": f"{w['final']}/{w['games']}", **{names[i]: w["points"][i] for i in names},
+                 "winner": " & ".join(names[i] for i in w["winners"]) if w["winners"] else ("nobody" if w["done"] else "still playing")}
+                for wk, w in sorted(tab["weeks"].items(), reverse=True)]
+        st.markdown("##### Week by week")
+        common.table(rows)
+        if me["results"]:
+            st.markdown(f"##### {me['name']}'s picks")
+            common.table([{"week": r["week"], "pick": f"{nick(r['team'])} over {nick(r['opp'])}{' 💥' if r['double'] else ''}",
+                           "chance": 100 * r["p"], "worth": r["points"],
+                           "result": "✔" if r["won"] is True else "tie" if r["won"] == "tie" else "✘" if r["won"] is False else "to play",
+                           "points": r["got"] if r["won"] is not None else None} for r in reversed(me["results"])],
+                         fmt={"chance": "%.0f%%"}, height=420,
+                         help={"chance": "What the market gave the team when the pick was made."})
+
+with t_trophy:
+    have = set(me["trophies"])
+    st.caption(f"{me['name']}: {len(have)} of {len(pk.TROPHIES)}. They count for the {season} season.")
+    st.html('<div class="gs"><div class="bg-tr">' + "".join(
+        f'<div class="bg-t{"" if k in have else " off"}"><div class="ic">{ic}</div><b>{e(t)}</b><div class="sub2 muted">{e(d)}</div></div>'
+        for k, ic, t, d in pk.TROPHIES) + "</div></div>")
+
+with t_rules:
+    st.markdown(RULES)
