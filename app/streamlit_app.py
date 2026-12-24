@@ -28,20 +28,24 @@ def landing() -> None:
         games = []
         st.warning(f"Schedule not downloaded yet ({e}). Open **Weekly routine** and press **Refresh data**, then reload this page.")
 
-    # ---- the game ----
-    with st.container(border=True):
-        g1, g2 = st.columns([4, 1], vertical_alignment="center")
-        g1.markdown("#### 🏆 Beat GridSim")
-        try:
-            from gridsim import pickem
-            doc = pickem.load(common.cfg())
-            left = [g for g in games if not pickem.started(g) and not doc["picks"].get(g["game_id"])]
-            g1.caption((f"{len(left)} game{'' if len(left) == 1 else 's'} of week {week} still to pick. " if left else
-                        "Your picks are in. " if games and doc["players"] else "")
-                       + "Pick the winners, long shots are worth more. You against GridSim and the betting market, no money.")
-        except Exception:
-            g1.caption("Pick the winners, long shots are worth more. You against GridSim and the betting market, no money.")
-        g2.page_link(common.PICKEM_PAGE, label="Play", icon=":material/trophy:")
+    # ---- the fun part ----
+    left = None
+    try:
+        from gridsim import pickem
+        doc = pickem.load(common.cfg())
+        left = sum(not pickem.started(g) and not doc["picks"].get(g["game_id"]) for g in games)
+    except Exception:       # (the page itself says what is wrong with the file)
+        pass
+    for col, title, text, page, label, icon in zip(
+            st.columns(2), ("#### 🏟️ Watch", "#### 🏆 Beat GridSim"),
+            ("Real games live on our own 3D field, any finished game again, or one that GridSim makes up.",
+             (f"{left} game{'' if left == 1 else 's'} of week {week} still to pick. " if left else "")
+             + "Pick the winners, long shots are worth more. You against GridSim and the market, no money."),
+            (common.WATCH_PAGE, common.PICKEM_PAGE), ("Watch a game", "Make your picks"), (":material/stadium:", ":material/trophy:")):
+        with col, st.container(border=True):
+            st.markdown(title)
+            st.caption(text)
+            st.page_link(page, label=label, icon=icon)
 
     # ---- where things stand right now ----
     if season is not None:
@@ -226,6 +230,7 @@ def update_check_button() -> None:
 
 pages = {
     "": [st.Page(landing, title="Home", icon=":material/home:", default=True),
+         st.Page(common.WATCH_PAGE, title="Watch", icon=":material/stadium:"),
          st.Page(common.PICKEM_PAGE, title="Beat GridSim", icon=":material/trophy:")],
     "This week": [
         st.Page(common.WEEK_PAGE, title="This Week", icon=":material/calendar_month:"),
@@ -245,7 +250,7 @@ pages = {
     "Upkeep": [st.Page(common.WEEKLY_PAGE, title="Weekly routine", icon=":material/checklist:"),
                st.Page(common.SETTINGS_PAGE, title="Settings", icon=":material/settings:")],
 }
-nav = st.navigation(pages)
+nav = st.navigation(pages, expanded=True)
 _goto = st.session_state.pop("_goto", None)      # a page that was opened by its own address (see common.via_app)
 if _goto:
     st.switch_page(_goto)

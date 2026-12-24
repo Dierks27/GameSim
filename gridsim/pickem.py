@@ -433,8 +433,10 @@ def banter(table: dict, me: dict) -> str:
                  "My picks are in. I'm not nervous. I can't be, I'm a spreadsheet with ambition."]
     elif n == 0:
         lines = ["Bold picks. I'd say good luck, but I've seen the simulations.",
-                 "Locked in, are we? No takebacks after kickoff. For either of us.",
-                 "Interesting. I went a different way on some of these. One of us is going to be insufferable."]
+                 "Locked in, are we? No takebacks after kickoff. For either of us."]
+        his = {r["game_id"]: r["team"] for r in sim["results"]}
+        if any(his.get(r["game_id"], r["team"]) != r["team"] for r in me["results"]):
+            lines = ["Interesting. We don't agree on everything here. One of us is going to be insufferable."]
     elif me["streak"] >= 5:
         lines = [f"{me['streak']} in a row? Fine. I'm checking your laptop for a time machine.",
                  f"{me['streak']} straight. I'm recalculating. It's not helping."]

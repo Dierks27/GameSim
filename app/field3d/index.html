@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GridSim field</title>
+<link rel="stylesheet" href="field.css">
+</head>
+<body>
+<div id="stage">
+  <canvas id="c" aria-label="Football field in 3D"></canvas>
+  <div id="fade"></div>
+  <div id="top">
+    <div id="bug" role="status">
+      <div class="tm" id="bA"><i></i><b></b><span class="to"></span><em>0</em></div>
+      <div class="tm" id="bH"><i></i><b></b><span class="to"></span><em>0</em></div>
+      <div class="ck"><b id="bQ"></b><span id="bC"></span></div>
+      <div class="dn" id="bD"></div>
+    </div>
+    <div id="badge"></div>
+  </div>
+  <div id="big"><div></div><small></small></div>
+  <div id="guess" hidden></div>
+  <div id="cap"></div>
+  <div id="msg"><span>Setting up the stadium…</span></div>
+</div>
+<div id="dock">
+  <div id="tl" title="Win chance through the game, up to where you are. Click to jump."><svg id="wp" preserveAspectRatio="none" viewBox="0 0 1000 100"></svg><div id="marks"></div><div id="head"></div><span class="l"></span></div>
+  <div id="ctl">
+    <button id="prev" title="Previous play" aria-label="Previous play">⏮</button>
+    <button id="play" title="Play or pause (space)" aria-label="Play or pause">⏸</button>
+    <button id="next" title="Next play" aria-label="Next play">⏭</button>
+    <button id="score" title="Jump to the next score">Next score</button>
+    <button id="speed" title="Speed">1×</button>
+    <span class="gap"></span>
+    <button id="callit" title="Guess run or pass before every snap">Call it</button>
+    <button id="cam" title="Change the camera (C)">Camera: TV</button>
+    <button id="snd" title="Crowd sound" aria-label="Crowd sound">🔇</button>
+    <button id="full" title="Full screen (F)" aria-label="Full screen">⛶</button>
+  </div>
+</div>
+<script src="three.min.js"></script>
+<script src="plays.js"></script>
+<script src="field.js"></script>
+</body>
+</html>

@@ -1094,3 +1094,16 @@ starting quarterback, dated depth charts. Results recomputed from the play-by-pl
   rushing yards 26.3 → 25.9 (−0.40 ± 0.12), receivers' yards +0.19 ± 0.08 worse; Brier against the props 0.1981 → 0.1974.
 - Known weakness, not fixed: usage is spread too thin (backs expected to carry the ball 5+ times: 10.6 simulated, 12.8
   real). Fixing it would improve the player lines; the free re-scaling above says it would not produce an edge.
+
+## GridSim as a game (2026-12-24)
+
+- The user no longer wants to bet and does want football to be fun: no money anywhere in the game, nothing links it to
+  the Signals page.
+- **Beat GridSim** scoring: 10 / chance (chance held between 10% and 95%), wrong = 0. Every side is worth the same on
+  average, so neither all favorites nor all long shots is the obvious way to play. Points are fixed at the pick; GridSim's
+  and the market's picks freeze at kickoff and only count in games somebody picked.
+- **No game engine.** The viewer is three.js in a Streamlit component: same installer, same window, works on a phone.
+  Player movement is staged, because only the ball's spots are public; the pages say so.
+- **Live feed:** ESPN's public JSON (the one behind its own scoreboard). No key, but undocumented: it may change, so
+  it is asked at most every 8 seconds, and every failure leaves replays and simulated games working.
+- No logos, only team names and colors.

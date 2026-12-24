@@ -33,6 +33,7 @@ DIAGNOSE_PAGE = "pages/diagnose.py"
 SETTINGS_PAGE = "pages/settings.py"
 WEEKLY_PAGE = "pages/weekly.py"
 PICKEM_PAGE = "pages/beat_gridsim.py"
+WATCH_PAGE = "pages/watch.py"
 KEEP = "p_"   # widget keys starting with this survive page switches (re-asserted in streamlit_app.py)
 
 
@@ -252,6 +253,53 @@ def team_roster(season: int, team: str, week: int | None) -> list[dict]:
 
 
 # ---- formatting ----------------------------------------------------------------------------------------
+
+# ---- teams on the two game pages: name, city, main and second color (the pages use no logos) ----
+TEAM_LOOK = {t: tuple(v.split("|")) for t, v in {
+    "ARI": "Cardinals|Arizona|#97233F|#FFB612", "ATL": "Falcons|Atlanta|#A71930|#A5ACAF", "BAL": "Ravens|Baltimore|#3B2A8C|#C9A227",
+    "BUF": "Bills|Buffalo|#1450B0|#C60C30", "CAR": "Panthers|Carolina|#0085CA|#1B1D21", "CHI": "Bears|Chicago|#17305C|#E0561B",
+    "CIN": "Bengals|Cincinnati|#F04E14|#1B1D21", "CLE": "Browns|Cleveland|#5B3A22|#FF5A1F", "DAL": "Cowboys|Dallas|#173F82|#A9B3BB",
+    "DEN": "Broncos|Denver|#F0510F|#173A73", "DET": "Lions|Detroit|#0076B6|#B0B7BC", "GB": "Packers|Green Bay|#1F5A3F|#FFB612",
+    "HOU": "Texans|Houston|#0F2E46|#C4122F", "IND": "Colts|Indianapolis|#1552A8|#FFFFFF", "JAX": "Jaguars|Jacksonville|#007A8E|#D7A22A",
+    "KC": "Chiefs|Kansas City|#E31837|#FFB81C", "LA": "Rams|Los Angeles|#1B48B4|#FFC220", "LAC": "Chargers|Los Angeles|#0080C6|#FFC20E",
+    "LV": "Raiders|Las Vegas|#26292E|#B5BBBF", "MIA": "Dolphins|Miami|#008E97|#FC6A1C", "MIN": "Vikings|Minnesota|#56308F|#FFC62F",
+    "NE": "Patriots|New England|#17355F|#C60C30", "NO": "Saints|New Orleans|#1F2124|#D3BC8D", "NYG": "Giants|New York|#1D3F9E|#D11F35",
+    "NYJ": "Jets|New York|#176B4B|#FFFFFF", "PHI": "Eagles|Philadelphia|#0A5C63|#A9B1B5", "PIT": "Steelers|Pittsburgh|#26292E|#FFB612",
+    "SEA": "Seahawks|Seattle|#14305A|#69BE28", "SF": "49ers|San Francisco|#B3121D|#C7A56B", "TB": "Buccaneers|Tampa Bay|#C8102E|#6A635B",
+    "TEN": "Titans|Tennessee|#3E86D0|#14294B", "WAS": "Commanders|Washington|#6A1B22|#FFB612"}.items()}
+
+
+def nick(team: str) -> str:
+    return TEAM_LOOK.get(team, (team,))[0]
+
+
+def team_look(home: str, away: str) -> dict:
+    """{"home": {...}, "away": {...}} with abbr, name, city, color, second and ink (the writing on color). When the two
+    main colors look alike the away team shows its second one."""
+    rgb = lambda c: [int(c[i:i + 2], 16) for i in (1, 3, 5)]  # noqa: E731
+    lum = lambda c: sum(w * v for w, v in zip((.299, .587, .114), rgb(c)))  # noqa: E731
+    gap = lambda a, b: sum((x - y) ** 2 for x, y in zip(rgb(a), rgb(b))) ** .5  # noqa: E731
+    out = {}
+    for side, t in (("home", home), ("away", away)):
+        name, city, c, c2 = TEAM_LOOK.get(t, (t, "", "#3A5A8C", "#C9CDD2"))
+        if side == "away" and gap(c, out["home"]["color"]) < 70:
+            c, c2 = (c2 if gap(c2, out["home"]["color"]) > 90 and c2 != "#FFFFFF" else "#D9DCE0"), c
+        out[side] = {"abbr": t, "name": name, "city": city, "color": c, "second": c2, "ink": "#15161A" if lum(c) > 165 else "#FFFFFF"}
+    return out
+
+
+@st.cache_resource(show_spinner=False)
+def _field_component():
+    import streamlit.components.v1 as components
+    return components.declare_component("gridsim_field", path=str(Path(__file__).resolve().parent / "field3d"))
+
+
+def field(tape: dict, key: str) -> None:
+    """The 3D field (app/field3d) playing a game tape (gridsim.watch). The same key with more plays carries on where
+    it was, so a live game can be sent again and again."""
+    look = team_look(tape["home"]["abbr"], tape["away"]["abbr"])
+    _field_component()(tape={**tape, **look, "key": key}, key="field3d", default=None)
+
 
 def pm_text(p: float, n: int) -> tuple[str, bool]:
     m = moe(p, n)

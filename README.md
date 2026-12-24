@@ -214,6 +214,17 @@ market in 2024 — see DECISIONS.md. Use the live scorecard and closing-line val
 See `DECISIONS.md` for every modeling choice and the backtest numbers, and `SCHEMA_NOTES.md` for the nflverse columns
 used.
 
+## The game: Watch and Beat GridSim (no money)
+
+- `gridsim/watch.py` turns a game into a *tape* (a list of plays with field positions) from three sources: a public live
+  feed (`live_tape`, undocumented, no key, read-only), the cached play-by-play (`tape_pbp`) and one recorded run of the
+  engine (`simulate_tape`, same random stream as the plain engine).
+- `app/field3d/` is the viewer: a Streamlit component without a build step. `plays.js` stages a play (22 tracks and the
+  ball, deterministic per play), `field.js` draws it with three.js (bundled in `three.min.js`, MIT, nothing loaded from
+  the internet). `tests/field3d_check.js` plays whole tapes in node.
+- `gridsim/pickem.py` + `app/pages/beat_gridsim.py`: picks close at kickoff, a right pick is worth 10 / the market's chance,
+  stored in `game/pickem.json` in the data folder.
+
 ## GUI
 
 A browser GUI (Streamlit) sits on the same service layer as the CLI (`gridsim/api.py`), so the same matchup,

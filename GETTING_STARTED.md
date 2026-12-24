@@ -179,7 +179,8 @@ always safe.
 
 ## A quick tour
 
-Everything is on the left-hand menu, in the order you would use it: **This week** (This Week, Game, Signals, My
+Everything is on the left-hand menu. At the top is the fun part: **Watch** and **Beat GridSim**. Then the numbers, in
+the order you would use them: **This week** (This Week, Game, Signals, My
 positions), **Game tools** (Parlays, Player props, What-if & Live), **Track record** (Scorecard, Diagnose) and
 **Upkeep** (Weekly routine, Settings). **Home** shows where things stand — games left this week, how many Kalshi
 edges and leans the last price check found, your open positions — and four numbered steps to follow.
@@ -193,6 +194,36 @@ you are running.
 **Under 50¢ or everything?** Wherever Kalshi contracts are listed (This Week, Game, Signals, Parlays) there is the
 same choice: **All prices**, **Under 50¢** (long shots: they win less than half the time and pay more than double) or
 **50¢ and up**. GridSim remembers what you picked, on every page and the next time you start it.
+
+### Watch (the 3D field)
+
+Football on GridSim's own field: 22 players, a full stadium, a scoreboard and TV cameras. Three things to watch, with the
+buttons at the top:
+
+- **Live games**: a real game as it happens. Pick the game and leave the page open: every new play is acted out on the
+  field by itself, usually a few seconds to a minute behind your TV. Before kickoff it simply waits.
+- **Replay a game**: any finished game, from the kickoff. The final score is not shown and the bar under the field only
+  fills in as you go, so nothing is given away.
+- **Simulate a game**: press **Play it** and GridSim makes up this week's game from start to finish. Press it again for
+  a different one.
+
+Under the field: pause, previous and next play, **Next score**, and the speed (1×, 2×, 4×, half). **Camera** changes
+between TV, Behind the offense, Sky and Sideline; drag the picture to look around and double-click to put it back.
+**Call it** stops before every snap and asks you run or pass (on fourth down: go for it or kick) and keeps count of how
+often you were right. 🔇 turns the crowd on, ⛶ fills the screen.
+
+Where the ball was snapped, caught and stopped is real. How the players run around it is acted out by GridSim, because
+nobody gives that away for free. The live plays come from a free public feed that needs no key and no account; it could
+change or stop one day, and then replays and simulated games still work.
+
+### Beat GridSim (picks, no money)
+
+Pick the winners before kickoff and see if you can beat GridSim and the betting market over the season. Type a name, pick
+a badge, and tap the team you think wins. A long shot is worth more: an 80% favorite 12 points, a coin flip 20, a 20%
+long shot 50. A wrong pick costs nothing. Once a week press **💥 Double it** on your best pick and it counts twice. You
+can change your mind until the game kicks off. GridSim's pick stays hidden until you have made yours. **Add a player** lets
+family and friends play on the same PC. Results, streaks and trophies fill in by themselves once GridSim has the final
+scores.
 
 ### This Week
 Every game on this week's slate as a card: kickoff time, the betting market's spread and total, and — once

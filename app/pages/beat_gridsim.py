@@ -8,7 +8,6 @@ import streamlit as st
 import common
 
 common.via_app(common.PICKEM_PAGE)
-from gridsim import markets
 from gridsim import pickem as pk
 from gridsim.live import kickoff_utc
 
@@ -17,17 +16,7 @@ e = hr.esc
 ss = st.session_state
 s = common.settings()
 cfg = common.cfg()
-FULL = {v: k for k, v in markets.ODDS_NAMES.items()}
-COLOR = {"ARI": "#97233F", "ATL": "#A71930", "BAL": "#4B3BB0", "BUF": "#1D5BC1", "CAR": "#0085CA", "CHI": "#C83803",
-         "CIN": "#FB4F14", "CLE": "#B0441C", "DAL": "#2A6DB0", "DEN": "#FB4F14", "DET": "#0076B6", "GB": "#2F6B4F",
-         "HOU": "#A71930", "IND": "#1F5FB0", "JAX": "#00839C", "KC": "#E31837", "LA": "#2456C8", "LAC": "#0080C6",
-         "LV": "#8C9399", "MIA": "#008E97", "MIN": "#6B3FA0", "NE": "#C60C30", "NO": "#A8925E", "NYG": "#1F4FC0",
-         "NYJ": "#1F8A5B", "PHI": "#0B6E6E", "PIT": "#C79A0B", "SEA": "#4F9A2A", "SF": "#AA0000", "TB": "#D50A0A",
-         "TEN": "#4B92DB", "WAS": "#7E2A2A"}
-
-
-def nick(team: str) -> str:
-    return FULL.get(team, team).split()[-1]
+nick = common.nick
 
 
 def kick(g: dict) -> str:
@@ -52,10 +41,10 @@ st.html(f"""<style>
 .gs .bg-ok {{ color: #0ca30c; font-weight: 650; }} .gs .bg-no {{ color: #d9534f; font-weight: 650; }}
 .gs .bg-tr {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }}
 .gs .bg-t {{ background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 10px 14px; }}
-.gs .bg-t .ic {{ font-size: 28px; }} .gs .bg-t.off {{ opacity: .38; filter: grayscale(1); }}
+.gs .bg-t .ic {{ font-size: 28px; }} .gs .bg-t.off {{ opacity: .55; filter: grayscale(1); }}
 [class*="st-key-pk_"] button {{ min-height: 62px; border-radius: 12px; }}
 [class*="st-key-pk_"] button p {{ font-size: 15px; line-height: 1.25; }}
-{"".join(f'[class*="st-key-pk_"][class*="_t{t}"] button {{ border-left: 9px solid {c}; }} [class*="st-key-pk_"][class*="_t{t}_on"] button {{ background: {c}; border-color: {c}; color: #fff; }}' for t, c in COLOR.items())}
+{"".join(f'[class*="st-key-pk_"][class*="_t{t}"] button {{ border-left: 9px solid {c}; }} [class*="st-key-pk_"][class*="_t{t}_on"] button {{ background: {c}; border-color: {c}; color: #fff; }}' for t, (_, _, c, _) in common.TEAM_LOOK.items())}
 </style>""")
 common.page_header("Beat GridSim", "Pick the winners before kickoff. Long shots are worth more points. No money, just "
                                    "bragging rights.")
@@ -245,7 +234,7 @@ with t_pick:
             gid, H, A = g["game_id"], g["home_team"], g["away_team"]
             cur, c = mine.get(gid), ch.get(gid) or {}
             with col, st.container(border=True):
-                place = "neutral site" if g.get("location") == "Neutral" else f"at {FULL.get(H, H).rsplit(' ', 1)[0]}"
+                place = "neutral site" if g.get("location") == "Neutral" else f"at {common.TEAM_LOOK.get(H, (H, H))[1]}"
                 st.html(f'<div class="gs"><div class="bg-g"><span>{e(kick(g))}</span><span>{e(place)}</span></div></div>')
                 if pk.started(g, now):
                     st.html(f'<div class="gs"><div class="gc-teams">{e(nick(A))} @ {e(nick(H))}</div><p class="bg-rev">'
@@ -270,7 +259,8 @@ with t_pick:
                               type="primary" if double == gid else "tertiary", on_click=do,
                               args=(pk.set_double, cfg, me_id, g, games), help="One pick a week counts twice")
                 else:
-                    st.html('<div class="gs"><p class="bg-rev muted">🤖 GridSim has picked. Make yours to see it.</p></div>')
+                    ready = pk.bot_pick(pk.GRIDSIM, doc["bots"].get(gid))
+                    st.html(f'<div class="gs"><p class="bg-rev muted">🤖 {"GridSim has picked. Make yours to see it." if ready else "GridSim is still thinking about this one."}</p></div>')
 
 # ---- the season ---------------------------------------------------------------------------------------------------
 with t_table:

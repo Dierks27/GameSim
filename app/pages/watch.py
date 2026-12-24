@@ -1,0 +1,159 @@
+"""Watch: a real game live, a finished one again, or one GridSim makes up, on the 3D field (app/field3d)."""
+from __future__ import annotations
+
+import random
+
+import streamlit as st
+
+import common
+
+common.via_app(common.WATCH_PAGE)
+from gridsim import pickem as pk
+from gridsim import watch
+
+ss = st.session_state
+s = common.settings()
+cfg = common.cfg()
+nick = common.nick
+common.page_header("Watch", "Real games live as they happen, any finished game again, or one that GridSim makes up. "
+                            "All on our own field.")
+
+LIVE, REPLAY, SIM = "Live games", "Replay a game", "Simulate a game"
+
+
+def board() -> list[dict] | None:
+    try:
+        return watch.scoreboard()
+    except watch.LiveUnavailable as ex:
+        ss["w_down"] = str(ex)
+        return None
+
+
+def my_pick(home: str, away: str, week: int | None = None) -> str:
+    """'You have the Texans for 40 pts.' for this week's game, if somebody at the table picked it."""
+    try:
+        doc = pk.load(cfg)
+    except pk.Unreadable:
+        return ""
+    out = []
+    for gid, picks in doc["picks"].items():
+        b = doc["bots"].get(gid) or {}
+        if (b.get("home"), b.get("away")) != (home, away) or (week is not None and b.get("week") != week):
+            continue
+        wk = f"{b['season']}-{b['week']:02d}"
+        for p in doc["players"]:
+            x = picks.get(p["id"])
+            if x:
+                dbl = (doc["doubles"].get(wk) or {}).get(p["id"]) == gid
+                out.append(f"{p.get('icon', '')} {p['name']} has the **{nick(x['team'])}** for **{x['points'] * (2 if dbl else 1)}**{' 💥' if dbl else ''}")
+    return " · ".join(out)
+
+
+ss.setdefault("p_w_mode", LIVE)
+mode = st.segmented_control("What do you want to watch?", [LIVE, REPLAY, SIM], key="p_w_mode", label_visibility="collapsed") or LIVE
+
+# ---- live ---------------------------------------------------------------------------------------------------------
+if mode == LIVE:
+    games = board()
+    if games is None:
+        st.warning(f"{ss.get('w_down', 'The live feed did not answer.')} Replays and simulated games still work.")
+        st.stop()
+    order = {"in": 0, "post": 1, "pre": 2}
+    games = sorted(games, key=lambda g: (order.get(g["state"], 3), str(g.get("kickoff_utc"))))
+    if not games:
+        st.info("No games on the schedule this week. Try **Replay a game** or **Simulate a game**.")
+        st.stop()
+
+    def label(g: dict) -> str:
+        m = f"{nick(g['away'])} at {nick(g['home'])}"
+        if g["state"] == "in":
+            return f"🔴 {m} · {g.get('detail') or 'on now'}"
+        return f"{m} · {'finished' if g['state'] == 'post' else common.clock(g.get('kickoff_utc')) or 'not started'}"
+
+    by = {g["espn_id"]: g for g in games}
+    if ss.get("p_w_live") not in by:
+        ss["p_w_live"] = games[0]["espn_id"]
+    pick = st.selectbox("Game", list(by), format_func=lambda i: label(by[i]), key="p_w_live")
+    g = by[pick]
+
+    @st.fragment(run_every=8 if g["state"] == "in" else 60 if g["state"] == "pre" else None)
+    def live_field() -> None:
+        try:
+            tape = watch.live_tape(pick)
+        except watch.LiveUnavailable as ex:
+            st.warning(f"{ex} Trying again by itself.")
+            return
+        tape = {**tape, "empty": f"{nick(g['away'])} at {nick(g['home'])} kicks off {common.clock(g.get('kickoff_utc')) or 'soon'}. "
+                                 "Leave this open: the plays show up here by themselves."}
+        common.field(tape, f"live-{pick}")
+        if bool(tape.get("live")) != (g["state"] == "in") and tape.get("plays"):
+            st.rerun()                          # it just started, or just ended: refresh at the right pace
+
+    live_field()
+    mine = my_pick(g["home"], g["away"])
+    if mine:
+        st.markdown(mine)
+    elif g["state"] == "pre":
+        st.page_link(common.PICKEM_PAGE, label="Pick a winner before kickoff", icon=":material/trophy:")
+    st.caption("The plays come from a free public feed and run a few seconds to a minute behind the TV. Where the ball was snapped, caught and "
+               "stopped is real; how the 22 players move around it is acted out by GridSim.")
+
+# ---- replays ------------------------------------------------------------------------------------------------------
+elif mode == REPLAY:
+    @st.cache_data(ttl=600, show_spinner=False)
+    def _finished(season: int, stamp: str) -> list[dict]:
+        return watch.finished_games(common.cfg(), season)
+
+    @st.cache_data(ttl=3600, show_spinner="Loading the game…", max_entries=4)
+    def _replay(season: int, gid: str, stamp: str) -> dict:
+        return watch.tape_pbp(common.cfg(), season, gid)
+
+    seasons = list(range(s["season"], s["season"] - 3, -1))
+    c1, c2, c3 = st.columns([1, 1, 3])
+    season = c1.selectbox("Season", seasons, key="p_w_season")
+    try:
+        done = _finished(season, cfg.hash)
+    except Exception as ex:
+        st.warning(f"The plays of {season} are not on this PC ({type(ex).__name__}).")
+        st.stop()
+    if not done:
+        st.info(f"No finished games in {season} yet.")
+        st.stop()
+    weeks = sorted({g["week"] for g in done}, reverse=True)
+    week = c2.selectbox("Week", weeks, key=f"p_w_week_{season}")
+    these = {g["game_id"]: g for g in done if g["week"] == week}
+    gid = c3.selectbox("Game", list(these), format_func=lambda i: f"{nick(these[i]['away'])} at {nick(these[i]['home'])}", key=f"p_w_game_{season}_{week}")
+    common.field(_replay(season, gid, cfg.hash), f"replay-{gid}")
+    st.caption("No spoilers: the final score is not shown, and the bar under the field only fills in as you watch. "
+               "Where the ball went is real; how the players move around it is acted out by GridSim.")
+
+# ---- simulated ----------------------------------------------------------------------------------------------------
+else:
+    try:
+        season, week, games = common.slate(s["season"], s["week"])
+    except Exception as ex:
+        st.error(f"Could not load the schedule ({ex}). Open **Weekly routine** and press **Refresh data**, then come back.")
+        st.stop()
+    by = {g["game_id"]: g for g in games}
+    if not by:
+        st.info("No games this week.")
+        st.stop()
+    c1, c2 = st.columns([4, 1], vertical_alignment="bottom")
+    gid = c1.selectbox(f"Week {week}", list(by), format_func=lambda i: f"{nick(by[i]['away_team'])} at {nick(by[i]['home_team'])}", key=f"p_w_sim_{season}_{week}")
+    g = by[gid]
+    if c2.button("Play it", type="primary", width="stretch", icon=":material/sports_football:"):
+        ss["w_sim"] = {"gid": gid, "seed": random.randrange(1, 2**31)}
+    cur = ss.get("w_sim")
+    if not cur or cur["gid"] != gid:
+        st.info(f"Press **Play it** and GridSim plays {nick(g['away_team'])} at {nick(g['home_team'])} once, start to finish. "
+                "Every time you press it, it is a different game.")
+        st.stop()
+    if ss.get("w_tape", {}).get("key") != (gid, cur["seed"]):
+        with st.spinner("Playing the game… the first one takes a little while."):
+            try:
+                ss["w_tape"] = {"key": (gid, cur["seed"]), "tape": watch.simulate_tape(cfg, season, week, g["home_team"], g["away_team"], seed=cur["seed"], game=g)}
+            except Exception as ex:
+                st.error(f"That game could not be simulated ({type(ex).__name__}: {ex}).")
+                st.stop()
+    common.field(ss["w_tape"]["tape"], f"sim-{gid}-{cur['seed']}")
+    st.caption("One made-up game out of the thousands GridSim plays for its numbers, so don't read it as a prediction.")
