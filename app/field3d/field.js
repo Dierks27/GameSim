@@ -78,7 +78,8 @@
     } }
   // ---- the building: boards around the field, the big screens, pylons, the first-down sticks ----
   const canvas = (w, h) => { const c = document.createElement("canvas"); c.width = w; c.height = h; const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; return [c.getContext("2d"), t, w, h]; };
-  const ribbon = canvas(2048, 64), screen = canvas(1024, 512); ribbon[1].wrapS = T.RepeatWrapping; ribbon[1].repeat.x = 2;
+  const ribbon = canvas(2048, 64), screen = canvas(1024, 512); ribbon[1].wrapS = 1000;                   // (three.js: repeat)
+  ribbon[1].repeat.x = 2;
   { const m = new T.MeshBasicMaterial({ map: ribbon[1], fog: false }), put = (w, x, z, ry) => { const q = new T.Mesh(new T.PlaneGeometry(w, 1.5), m); q.position.set(x, 1.25, z); q.rotation.y = ry; scene.add(q); }; put(138, 0, -33.6, 0); put(138, 0, 39.4, Math.PI); put(73, -69, 3, Math.PI / 2); put(73, 69, 3, -Math.PI / 2);
     const f = new T.MeshLambertMaterial({ color: 0x14171f }), sm = new T.MeshBasicMaterial({ map: screen[1], fog: false }), big = (x, y, z, ry, w) => { const g = new T.Group(), a = new T.Mesh(new T.PlaneGeometry(w, w / 2), sm), b = new T.Mesh(new T.BoxGeometry(w + 1.6, w / 2 + 1.6, .8), f); b.position.z = -.5; g.add(a, b); for (const k of [-.36, .36]) { const leg = new T.Mesh(new T.CylinderGeometry(.45, .45, 26, 6), f); leg.position.set(w * k, -w / 4 - 13, -1); g.add(leg); } g.position.set(x, y, z); g.rotation.y = ry; scene.add(g); };
     big(-103, 37, 3, Math.PI / 2, 40); big(103, 37, 3, -Math.PI / 2, 40); big(0, 35.5, -71, 0, 34);
@@ -227,7 +228,7 @@
   function sidelines(b, dt) {
     for (const k of ["h", "a"]) bench[k].forEach((f, i) => { if ((frames + i) % 3) return; const x = BENCH[i][0], z = BENCH[i][1] * (k === "h" ? -1 : 1) + (k === "h" ? 0 : 1.2), joy = S.joy && S.joy.k === k && clock.value < S.joy.until; poseFigure(f, { x, z, yaw: Math.atan2(b.x - x, b.z - z), pose: joy ? { p: i % 2 ? "cheer" : "flex", t: 0 } : f.kind === STAFF && i % 4 === 0 ? { p: "point", t: clock.value - .3 } : null }, clock.value, dt * 3); });
     // a home touchdown: somebody runs the big flag along the end line
-    const fl = S.flagRun; runner.off = !fl; bigFlag.visible = !!fl; if (!fl) { runner.dirty = !runner.hid; runner.hid = true; return; } runner.hid = false; fl.u += dt / 6.5; if (fl.u >= 1) { S.flagRun = null; return; }
+    const fl = S.flagRun; runner.off = !fl; bigFlag.visible = !!fl; if (!fl) { runner.dirty = !runner.hid; runner.hid = true; return; } runner.hid = false; if (S.playing) fl.u += dt / 6.5; if (fl.u >= 1) { S.flagRun = null; return; }
     const z = lerp(-29, 29, fl.u), x = fl.x; poseFigure(runner, { x, z, yaw: 0, pose: { p: "signal", t: 0 } }, clock.value, dt); const s = x > 0 ? -1 : 1; bigFlag.rotation.y = s * H; bigFlag.position.set(x, 4.6, z - 1.9); const a = bigFlag.geometry.attributes.position; for (let i = 0; i < a.count; i++) a.setZ(i, Math.sin(a.getX(i) * 1.6 + clock.value * 9) * .28 * (1.8 + s * a.getX(i)) / 3.6); a.needsUpdate = true;
   }
   const bigFlag = new T.Mesh(new T.PlaneGeometry(3.6, 2.3, 12, 2), new T.MeshLambertMaterial({ side: T.DoubleSide })); bigFlag.rotation.y = H; bigFlag.visible = false; scene.add(bigFlag);
@@ -271,17 +272,19 @@
   const store = { get(k) { try { return localStorage.getItem("gs_field_" + k); } catch { return null; } }, set(k, v) { try { localStorage.setItem("gs_field_" + k, v); } catch { /* private window */ } } };
 
   function open(tp) {
-    const fresh = S.key !== tp.key; S.tape = tp;
+    const fresh = S.key !== tp.key;
+    if (!fresh && tp.live && S.list.length && !(tp.plays || []).length) return;                        // a hiccup of the feed: what we have is still right
+    S.tape = tp; if (fresh) { hush(); $("big").classList.remove("on"); }
     if (fresh) {
       if (turf.material.map) turf.material.map.dispose(); turf.material.map = paintField(tp); turf.material.needsUpdate = true; paintCrowd(tp); dress(tp); setSky(SKIES[S.sky]);
       $("bA").style.setProperty("--i", tp.away.ink); $("bH").style.setProperty("--i", tp.home.ink); $("bA").style.setProperty("--c", tp.away.color); $("bH").style.setProperty("--c", tp.home.color); $("bA").querySelector("b").textContent = tp.away.abbr; $("bH").querySelector("b").textContent = tp.home.abbr;
-      Object.assign(S, { key: tp.key, n: -1, far: -1, sc: null, hits: 0, tries: 0, streak: 0, asked: null, wait: false, playing: true }); $("cap").innerHTML = "";
+      Object.assign(S, { key: tp.key, n: -1, far: -1, sc: null, hits: 0, tries: 0, streak: 0, asked: null, wait: false, playing: true, replay: null, flagRun: null, joy: null, waveT: 0, shake: 0 }); $("cap").innerHTML = "";
     }
     const before = S.list, was = fresh ? null : before[S.n]; S.list = Plays.scenes(tp.plays || [], { h: tp.home.abbr, a: tp.away.abbr });
     if (was) {                                                         // the feed may have added, changed or taken back plays: find our place again
       const at = new Map(S.list.map((e, i) => [e.play.id, i])); let i = S.n; while (i >= 0 && !at.has(before[i].play.id)) i--;
       const same = i === S.n, n = i < 0 ? -1 : at.get(before[i].play.id), now = S.list[n]; if (S.far >= 0) S.far = Math.max(n - 1, Math.min(S.far + n - S.n, S.list.length - 1));
-      S.n = n; if (!same) { S.wait = true; if (n < 0) S.sc = null; }
+      S.n = n; if (!same) { S.replay = null; S.wait = n >= 0; if (n < 0) S.sc = null; }
       if (now && S.wait) { board(now.hs, now.as); if (!same || now.hs !== was.hs || now.as !== was.as || now.play.td !== was.play.td) say("Changed by the officials: " + (now.play.text || "")); else if (!tp.live) $("cap").replaceChildren(); }
     }
     badge();
@@ -296,7 +299,7 @@
   function keep() { if (!S.tape || S.tape.live || S.n < 0) return; try { const p = places(); delete p[S.key]; p[S.key] = [S.n, S.far]; for (const k of Object.keys(p).slice(0, -8)) delete p[k]; sessionStorage.setItem("gs_places", JSON.stringify(p)); } catch { /* private window */ } }
   function recall() { const p = places()[S.key]; if (!p || p[0] >= S.list.length - 1) return 0; S.far = Math.min(p[1], S.list.length - 1); return p[0]; }
   function badge() { const tp = S.tape, b = $("badge"); if (S.replay) { b.textContent = "INSTANT REPLAY"; b.className = "slow"; return; } b.textContent = tp.live ? "● LIVE" : tp.mode === "sim" ? "SIMULATED GAME" : tp.mode === "live" ? (tp.final ? "FINAL" : "COMING UP") : "REPLAY"; b.className = tp.live ? "live" : ""; }
-  function stage() { const d = S.tape; for (const [k, s] of [["h", -1], ["a", 1]]) squad[k].forEach((f, i) => { f.last = null; poseFigure(f, { x: s * (4 + (i % 4) * 2.2), z: (i - 5) * 3, yaw: -s * H, pose: null, snap: true }, 0, .016); setNo(f, (i * 23 + 7) % 90 + 1); }); crew.forEach((f, i) => { f.last = null; poseFigure(f, { x: 0, z: (i - 3) * 2.4, yaw: 0, pose: null, snap: true }, 0, .016); }); ball.position.set(0, .15, 0); los.visible = first.visible = ring.visible = tag.visible = false; board(0, 0, d); }
+  function stage() { const d = S.tape; for (const [k, s] of [["h", -1], ["a", 1]]) squad[k].forEach((f, i) => { f.last = null; poseFigure(f, { x: s * (4 + (i % 4) * 2.2), z: (i - 5) * 3, yaw: -s * H, pose: null, snap: true }, 0, .016); setNo(f, (i * 23 + 7) % 90 + 1); }); crew.forEach((f, i) => { f.last = null; poseFigure(f, { x: 0, z: (i - 3) * 2.4, yaw: 0, pose: null, snap: true }, 0, .016); }); ball.position.set(0, .15, 0); for (const k of ["bQ", "bC", "bD"]) $(k).textContent = ""; for (const k of ["bH", "bA"]) $(k).classList.remove("ball"); sticks.forEach(q => q.visible = false); trail.visible = false; los.visible = first.visible = ring.visible = tag.visible = false; board(0, 0, d); showScreen(d.live || d.final ? "" : "KICKOFF SOON", ""); }
   function board(h, a) {
     for (const [id, v, k] of [["bH", h, 0], ["bA", a, 1]]) { const el = $(id), em = el.querySelector("em"); if (S.shown[k] !== v) { em.textContent = v; if (v > S.shown[k]) { el.classList.remove("hit"); void el.offsetWidth; el.classList.add("hit"); } S.shown[k] = v; } }
   }
@@ -315,9 +318,10 @@
     S.drawn = -1; spoil(); keep(); head(); buttons();
   }
   // the announcer: the computer's own voice reads the plays, with names the way people say them
-  function speak(txt) {
-    if (!S.voice || !window.speechSynthesis || S.speed > 2) return; const c = { [S.tape.home.abbr]: S.tape.home.name, [S.tape.away.abbr]: S.tape.away.name };
-    txt = txt.replace(/\b[A-Z][a-zA-Z]{0,2}\.\s?(?=[A-Z])/g, "").replace(/\b(to|at) ([A-Z]{2,3}) (\d+)/g, (m, w, a, n) => c[a] ? `${w} the ${c[a]} ${n}` : m).replace(/\b[A-Z]{2,3}-/g, "").replace(/\b([A-Z]{2,3})\b/g, (m, a) => c[a] || m).replace(/\bob\b/g, "out of bounds").replace(/\bfor -(\d+)/g, "for a loss of $1").replace(/\bis GOOD\b/g, "is good!").replace(/TOUCHDOWN/g, "touchdown!").replace(/[A-Z]{4,}/g, m => m.toLowerCase());
+  const hush = () => { if (window.speechSynthesis) speechSynthesis.cancel(); }, talking = () => S.voice && window.speechSynthesis && speechSynthesis.speaking;
+  function speak(txt, small) {                                         // small: a timeout or the like, not worth interrupting himself for
+    if (!S.voice || !window.speechSynthesis || S.speed > 2 || (small && speechSynthesis.speaking)) return; const c = { [S.tape.home.abbr]: S.tape.home.name, [S.tape.away.abbr]: S.tape.away.name };
+    txt = txt.replace(/\.? *PENALTY on.*$/s, ". Flag on the play.").replace(/\b[A-Z][a-zA-Z]{0,2}\.\s?(?=[A-Z])/g, "").replace(/\b(to|at) ([A-Z]{2,3}) (\d+)/g, (m, w, a, n) => c[a] ? `${w} the ${c[a]} ${n}` : m).replace(/\b[A-Z]{2,3}-/g, "").replace(/\b([A-Z]{2,3})\b/g, (m, a) => c[a] || m).replace(/\bob\b/g, "out of bounds").replace(/\bfor -(\d+)/g, "for a loss of $1").replace(/\bis GOOD\b/g, "is good!").replace(/TOUCHDOWN/g, "touchdown!").replace(/[A-Z]{4,}/g, m => m.toLowerCase());
     speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(txt.slice(0, 260)); u.rate = S.speed > 1 ? 1.5 : 1.12; speechSynthesis.speak(u);
   }
   function say(txt) { const s = document.createElement("span"); s.textContent = txt; $("cap").replaceChildren(s); requestAnimationFrame(() => s.classList.add("on")); }
@@ -330,12 +334,12 @@
     if (ev.e === "pick") { big("INTERCEPTED", team(p.off === "h" ? "a" : "h").name + " ball", team(p.off === "h" ? "a" : "h").color); roar(.55, 2); showScreen("INTERCEPTION", "", team(p.off === "h" ? "a" : "h").color); joy(p.off === "h" ? "a" : "h", 3.5); }
     if (ev.e === "loose") { big(/block/i.test(p.text || "") ? "BLOCKED" : "FUMBLE", "", "#7a4b00"); roar(.5, 1.6); }
     if (ev.e === "flag") { flag.visible = true; flag.position.set(ev.x, .2, ev.z); whistle(); }
-    if (ev.e === "good" || ev.e === "nogood") { board(e.hs, e.as); if (e.try) { if (ev.e === "nogood") big("NO GOOD", "", "#555"); } else ev.e === "good" ? (big("IT'S GOOD", p.who ? `${p.who}, ${Math.round((p.off === "h" ? 100 - p.x0 : p.x0) + 17)} yards` : "", team(p.off).color), showScreen("IT'S GOOD!", "", team(p.off).color), joy(p.off, 3), cheering(p.off, .7)) : big("NO GOOD", "", "#555"); }
+    if (ev.e === "good" || ev.e === "nogood") { board(e.hs, e.as); if (e.try) { if (ev.e === "nogood") big("NO GOOD", "", "#555"); } else ev.e === "good" ? (big("IT'S GOOD", p.who ? `${p.who}, ${(/(\d+)[- ]yard field goal/i.exec(p.text || "") || [0, Math.round((p.off === "h" ? 100 - p.x0 : p.x0) + 18)])[1]} yards` : "", team(p.off).color), showScreen("IT'S GOOD!", "", team(p.off).color), joy(p.off, 3), cheering(p.off, .7)) : big("NO GOOD", "", "#555"); }
     if (ev.e === "safety") { big("SAFETY", "", "#7a0000"); board(e.hs, e.as); }
     if (ev.e === "td") {
       const t = team(p.td); board(e.hs, e.as); big(e.try ? "TWO POINTS" : "TOUCHDOWN", `${t.city} ${t.name}`, t.color); cheering(p.td, 1); joy(p.td, 6); showScreen(e.try ? "TWO POINTS!" : "TOUCHDOWN!", t.name.toUpperCase(), t.color); if (!S.replay) speak(e.try ? "Two points!" : `Touchdown, ${t.name}!`);
       if (p.td === "h" && !e.try) S.flagRun = { u: 0, x: ev.x > 0 ? 63.6 : -63.6 };
-      if (!calm) for (let i = 0; i < (e.try ? 2 : 6); i++) setTimeout(() => burst(clamp(ev.x + (Math.random() - .5) * 46, -66, 66), 15 + Math.random() * 13, (Math.random() - .6) * 46, [t.color, t.second, "#ffffff"]), i * 260);
+      const e0 = S.key; if (!calm) for (let i = 0; i < (e.try ? 2 : 6); i++) setTimeout(() => S.key === e0 && burst(clamp(ev.x + (Math.random() - .5) * 46, -66, 66), 15 + Math.random() * 13, (Math.random() - .6) * 46, [t.color, t.second, "#ffffff"]), i * 260);
     }
   }
   function cheering(k, v) { cheer.value = Math.max(cheer.value, k === "h" ? v : v * .25); roar(k === "h" ? .95 : .4, 2.6); }
@@ -356,14 +360,14 @@
   function camera(b, dt) {
     const sc = S.sc, p = sc ? sc.play : {}, d = sc ? sc.d : 1, mode = CAMS[S.cam], tall = innerWidth / Math.max(1, $("stage").clientHeight) < 1, far = (tall ? 1.35 : 1) * S.zoom;
     let bx = b.x, bz = b.z; const td = sc && p.td && S.t > sc.over - 2.4 && sc.carrier;
-    if (S.replay && sc) { const a = -.9 + (S.t - sc.snap) * .13, q = 13 * far; wantL.set(bx, 1.5, bz); wantE.set(bx + Math.sin(a) * q * d, 3.6, bz + Math.cos(a) * q); }
+    if (S.replay && sc) { const a = -.9 + (S.t - sc.snap) * .13, up = Math.max(0, b.y - 4), q = 13 * far + up * 1.1; wantL.set(bx, 1.4 + up * .62, bz); wantE.set(bx + Math.sin(a) * q * d, 5.4 + up * .25, bz + Math.cos(a) * q); }
     else if (mode === "TV" && td) { const q = sc.carrier.at(S.t), a = (S.t - sc.over) * .28, s = p.td === "h" ? 1 : -1; wantL.set(q.x, 3.7, q.z); const ex = q.x + s * Math.cos(a) * 12 * far, over = Math.max(0, Math.abs(ex) - 59); wantE.set(clamp(ex, -59, 59), 3.2, q.z + Math.sin(a) * 9 * far + 2 + (q.z > 0 ? -1 : 1) * over * .9); }     // (not through the goal post)
     else if (mode === "TV" && sc && p.kind === "field_goal") { wantL.set(d * 60, 4.5, 0); wantE.set(sc.x0 - d * 24 * far, 9, 7); }
-    else if (mode === "TV" && sc && p.kind === "kickoff" && S.t < sc.snap + 2) { wantL.set(sc.x0 + d * 26, 2, 0); wantE.set(sc.x0 - d * 20 * far, 12, 9); }
+    else if (mode === "TV" && sc && p.kind === "kickoff" && S.t < sc.snap + 2) { wantL.set(sc.x0 + d * 12, 1.5, 0); wantE.set(sc.x0 - d * 27 * far, 12.5, 8); }
     else if (mode === "Behind") { const s = sc && sc.switchAt && S.t > sc.switchAt && !["pass", "fumble"].includes(p.kind) ? -d : d; wantL.set(bx + s * 11, 1, bz * .8); wantE.set(bx - s * 15 * far, 7.5 * far, bz * .75); }
     else if (mode === "Sky") { wantL.set(bx, 0, bz * .4); wantE.set(bx, 62 * far, bz * .4 + 17); }
     else if (mode === "Sideline") { wantL.set(bx + d * 2, 1.4, bz); wantE.set(bx - d * 5, 2.6, 27.5 * Math.sqrt(far)); }
-    else { const u = b.fly ? 1.12 : 1; wantL.set(clamp(bx + d * 3, -54, 54), 1, bz * .35 - 1); wantE.set(clamp(bx * .93, -48, 48), 16.5 * far * u, 37 * far * u); }
+    else { const u = b.fly ? 1.12 : 1, edge = Math.max(0, bz - 13); wantL.set(clamp(bx + d * 3, -54, 54), 1, bz * .35 - 1 + edge * .65); wantE.set(clamp(bx * .93, -48, 48), 16.5 * far * u + edge * .35, 37 * far * u + edge * .75); }
     if (S.yaw || S.pitch) { wantE.sub(wantL); const r = wantE.length(), a = Math.atan2(wantE.x, wantE.z) + S.yaw, e = clamp(Math.asin(wantE.y / r) + S.pitch, .06, 1.5); wantE.set(Math.sin(a) * Math.cos(e) * r, Math.sin(e) * r, Math.cos(a) * Math.cos(e) * r).add(wantL); }
     const k = S.camCut ? 1 : 1 - Math.exp(-dt * 3.2); S.camCut = false; eye.lerp(wantE, k); look.lerp(wantL, S.camCut ? 1 : Math.min(1, k * 1.5)); cam.position.copy(eye); cam.lookAt(look);
     sun.position.set(look.x + sunAt[0], sunAt[1], look.z + sunAt[2]); sun.target.position.set(look.x, 0, look.z);
@@ -383,19 +387,21 @@
       if (S.asked) S.askedAt = S.n; $("fade").classList.toggle("hold", asking && sc.cut && p.down === 4);
       S.t += dt; const t = Math.min(S.t, sc.dur);
       while (S.fired < sc.events.length && sc.events.sort((x, y) => x.t - y.t)[S.fired].t <= t) event(sc.events[S.fired++]);
-      if (!S.said && t > (p.off && p.x0 != null && sc.events.length ? Math.max(sc.snap, sc.over - 1.1) : .15)) { S.said = true; spoil(); board(e.hs, e.as); { const j = judge(p) || ""; say(j + (p.text || "")); if (!S.replay && p.text && !(p.td && sc.events.some(q => q.e === "td"))) speak(p.text); } if (p.kind === "period" || p.kind === "end") big(p.kind === "end" ? "FINAL" : p.text && p.text.length < 26 ? p.text.toUpperCase() : "END OF THE QUARTER", `${S.tape.away.name} ${e.as}, ${S.tape.home.name} ${e.hs}`); }
+      if (!S.said && t > (p.off && p.x0 != null && sc.events.length ? Math.max(sc.snap, sc.over - 1.1) : .15)) { S.said = true; spoil(); board(e.hs, e.as); { const j = judge(p) || ""; say(j + (p.text || "")); if (!S.replay && p.text && !(p.td && sc.events.some(q => q.e === "td"))) speak(p.text, !p.off || e.try); } if (p.kind === "period" || p.kind === "end") big(p.kind === "end" ? "FINAL" : p.text && p.text.length < 26 ? p.text.toUpperCase() : "END OF THE QUARTER", `${S.tape.away.name} ${e.as}, ${S.tape.home.name} ${e.hs}`); }
       b = Plays.ballAt(sc, t); const swap = sc.switchAt && t >= sc.switchAt;
       const show = (f, a) => { const q = a.at(t), e = a.poseNow(t); poseFigure(f, { x: q.x, z: q.z, yaw: q.yaw, pose: e && e.p ? e : null, carrying: b.held === a, snap: f.fresh }, t, dt); f.fresh = false; };
       for (const k of ["h", "a"]) sc.actors[k].forEach((a, i) => show(squad[k][i], a)); sc.refs.forEach((a, i) => show(crew[i], a));
       const c = b.held && t > sc.snap + .3 ? b.held : null; ring.visible = !!c && t < sc.over; if (c) { const q = c.at(t); ring.position.set(q.x, .06, q.z); }
-      const n = c && (c.name || null) && (c !== sc.passer || !swap) ? c : !asking && t < sc.snap && sc.kicker && sc.kicker.name ? sc.kicker : null; if (n) { const q = n.at(t); setTag(n.name, team(n.team)); const s = clamp(eye.distanceTo(look) / 34, .5, 1.9); tag.position.set(q.x, 2.95 + s * .5, q.z); tag.scale.set(6.4 * s, 1.2 * s, 1); } tag.visible = !!n;
+      const n = c && (c.name || null) && (c !== sc.passer || !swap) ? c : !asking && t < sc.snap && sc.kicker && sc.kicker.name ? sc.kicker : null; if (n) { const q = n.at(t); setTag(n.name, team(n.team)); const s = clamp(Math.hypot(eye.x - q.x, eye.y - 2, eye.z - q.z) / 34, .3, 1.9); tag.position.set(q.x, 2.95 + s * .5, q.z); tag.scale.set(6.4 * s, 1.2 * s, 1); } tag.visible = !!n;
       if (b.fly && b.fly.h > .35) { const pts = [], f = b.fly; for (let i = 0; i <= 22; i++) { const s = b.s * i / 22; pts.push(f.from[0] + (f.to[0] - f.from[0]) * s, f.from[1] + (f.to[1] - f.from[1]) * s + 4 * f.h * s * (1 - s), f.from[2] + (f.to[2] - f.from[2]) * s); } trail.geometry.setAttribute("position", new T.Float32BufferAttribute(pts, 3)); trail.visible = true; } else trail.visible = false;
       ball.position.set(b.x, b.y, b.z);
       if (b.held) { const k = b.held.team, f = squad[k][sc.actors[k].indexOf(b.held)]; if (f) { f.root.updateMatrixWorld(true); const th = b.held.poseAt(t) === "throw"; ball.position.set(th ? 0 : .06, th ? -.36 : -.2, th ? .04 : .13).applyMatrix4(f.j.foreR.matrixWorld); ball.rotation.set(th ? -.5 : .5, f.root.rotation.y, 0); } }
       else if (b.fly) { ball.rotation.set(b.fly.spin ? (sc.kicker ? -t * 13 : -.4 + b.s * .8) : t * 9, Math.atan2(b.fly.to[0] - b.fly.from[0], b.fly.to[2] - b.fly.from[2]), 0); }
-      if (S.t >= sc.dur && dt) { if (S.replay) { S.replay = null; badge(); } if (S.n < S.list.length - 1) go(S.n + 1); else if (!S.wait) { S.wait = true; if (S.tape.live) say("Waiting for the next play…"); buttons(); } }
+      if (S.t >= sc.dur && dt && !S.replay && S.speed <= 1 && talking() && (S.breath = (S.breath || 0) + real) < 2.2) S.t = sc.dur;      // let him finish
+      else if (S.t >= sc.dur && dt) { S.breath = 0; if (S.replay) { S.replay = null; badge(); } if (S.n < S.list.length - 1) go(S.n + 1); else if (!S.wait) { S.wait = true; if (S.tape.live) say("Waiting for the next play…"); buttons(); } }
       if (frames % 6 === 0) head();
     }
+    for (const f of figs) if (f !== runner) { const l = f.last, off = !!(S.replay && l && Math.hypot(l.x - eye.x, l.z - eye.z) < 5.2); if (off !== !!f.off) { f.off = off; f.dirty = true; } }     // (nobody walks through the replay camera)
     sidelines(b, real * (S.playing ? 1 : 0) || real * .4); drawFigures(); weather(real, look); ribbon[1].offset.x = (clock.value * .012) % 1;
     if (S.waveT > 0) { S.waveT -= real; wave.value += real * 1.5; waveOn.value = Math.min(1, waveOn.value + real * 2); } else waveOn.value = Math.max(0, waveOn.value - real);
     if (S.shake > 0) S.shake = Math.max(0, S.shake - real * 2.2);
@@ -419,8 +425,8 @@
   const head = () => { const n = Math.max(1, S.list.length); $("head").style.left = 100 * (S.n + .5 + clamp(S.sc ? S.t / S.sc.dur - .5 : 0, -.5, .5) * .98) / n + "%"; };
   function buttons() { const done = S.wait && !S.tape.live; $("play").textContent = done ? "↺" : S.playing && !S.wait ? "⏸" : S.wait ? "⏸" : "▶"; $("speed").textContent = S.speed + "×"; $("score").textContent = behind() ? "Go live" : "Next score"; $("cam").textContent = "Camera: " + CAMS[S.cam]; $("callit").classList.toggle("on", S.callit); $("sky").textContent = "Sky: " + SKIES[S.sky]; $("voice").classList.toggle("on", S.voice); $("again").disabled = S.n < 0; }
   const behind = () => S.tape && S.tape.live && S.n < S.list.length - 2;
-  const jump = n => { S.wait = false; if (S.replay) { S.replay = null; badge(); } $("big").classList.remove("on"); go(n, true); buttons(); };
-  $("play").onclick = () => { if (S.wait) return S.tape.live ? 0 : (S.playing = true, jump(0)); S.playing = !S.playing; buttons(); };
+  const jump = n => { S.wait = false; if (S.replay) { S.replay = null; badge(); } hush(); S.flagRun = null; $("big").classList.remove("on"); go(n, true); buttons(); };
+  $("play").onclick = () => { if (S.wait) return S.tape.live ? 0 : (S.playing = true, jump(0)); S.playing = !S.playing; if (!S.playing) hush(); buttons(); };
   $("prev").onclick = () => jump(S.t > 2.5 ? S.n : S.n - 1); $("next").onclick = () => S.n < S.list.length - 1 && jump(S.n + 1);
   $("score").onclick = () => { if (behind()) { S.playing = true; return jump(S.list.length - 1); } for (let i = S.n + 1; i < S.list.length; i++) { const a = S.list[i], b = S.list[i - 1]; if (!a.try && (a.hs !== b.hs || a.as !== b.as)) { S.playing = true; return jump(i); } } say(S.tape.live ? "No later score yet" : "No more scores in this game"); };
   $("speed").onclick = () => { S.speed = { 1: 2, 2: 4, 4: .5, .5: 1 }[S.speed]; buttons(); };
@@ -428,11 +434,12 @@
   $("sky").onclick = () => { S.sky = (S.sky + 1) % SKIES.length; store.set("sky", S.sky); setSky(SKIES[S.sky]); buttons(); };
   $("voice").onclick = () => { S.voice = !S.voice; if (window.speechSynthesis) speechSynthesis.cancel(); if (S.voice) speak(`${S.tape ? S.tape.away.name + " at " + S.tape.home.name + ". " : ""}Let's go!`); buttons(); }; if (!window.speechSynthesis) $("voice").hidden = true;
   // instant replay: the play that is on, or the last one while the next lines up, slowly and from close by
-  $("again").onclick = () => { if (S.n < 0) return; const n = S.n > 0 && S.t < S.sc.snap + .4 && !S.wait ? S.n - 1 : S.n; jump(n); if (!S.list[n].play.off) return; S.replay = true; S.playing = true; S.askedAt = n; S.t = Math.max(0, S.sc.snap - .35); badge(); buttons(); };
+  $("again").onclick = () => { if (S.n < 0 || !S.sc) return; let n = !S.replay && S.n > 0 && S.t < S.sc.snap + .4 && !S.wait ? S.n - 1 : S.n; while (n >= 0 && !S.list[n].play.off) n--; if (n < 0) return; const guess = n === S.n && !S.said ? S.asked : null; jump(n); S.asked = guess; S.replay = true; S.playing = true; S.askedAt = n; S.t = Math.max(0, S.sc.snap - .35); badge(); buttons(); };
   $("callit").onclick = () => { S.callit = !S.callit; $("guess").hidden = true; buttons(); }; $("snd").onclick = () => soundOn(!snd.on);
   $("full").onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.().catch(() => { $("full").hidden = true; }); };
   if (!document.fullscreenEnabled) $("full").hidden = true;
   addEventListener("keydown", e => { const k = { " ": "play", ArrowLeft: "prev", ArrowRight: "next", c: "cam", f: "full", s: "score", r: "again" }[e.key]; if (k && !(e.key === " " && e.target.tagName === "BUTTON")) { e.preventDefault(); $(k).click(); } });
+  $("ctl").addEventListener("click", e => { if (e.detail && e.target.blur) e.target.blur(); });          // the space bar stays "pause", whatever was clicked last
   { const tl = $("tl"), to = e => { const r = tl.getBoundingClientRect(), n = Math.floor(clamp((e.clientX - r.left) / r.width, 0, .9999) * S.list.length); if (n !== S.n) jump(n); }; let on = false;
     tl.onpointerdown = e => { on = true; tl.setPointerCapture(e.pointerId); to(e); }; tl.onpointermove = e => on && to(e); tl.onpointerup = tl.onpointercancel = () => on = false; }
   { const c = $("c"); let q = null; c.onpointerdown = e => { q = [e.clientX, e.clientY]; c.setPointerCapture(e.pointerId); }; c.onpointermove = e => { if (!q) return; S.yaw -= (e.clientX - q[0]) * .006; S.pitch = clamp(S.pitch + (e.clientY - q[1]) * .004, -1.2, 1.2); q = [e.clientX, e.clientY]; }; c.onpointerup = c.onpointercancel = () => q = null;

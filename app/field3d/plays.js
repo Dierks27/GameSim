@@ -155,7 +155,7 @@ const Plays = (() => {
     const carry = (a, t0, x, z, dir, chasers, friends, td) => {
       const p = a.at(t0), dist = Math.abs(x - p.x), tx = td ? x + dir * 4.5 : x; z = zlim(z);
       const t1 = t0 + Math.max(.55, (dist + Math.abs(z - p.z) * .55) / 8.3) + (td ? .5 : 0);
-      a.stop(t0); const bends = dist > 9 ? Math.min(4, Math.floor(dist / 9)) : 0;
+      a.stop(t0); if (a.poseAt(t0) === "catch") a.pose(t0 + .05, null); const bends = dist > 9 ? Math.min(4, Math.floor(dist / 9)) : 0;
       for (let i = 1; i <= bends; i++) { const s = i / (bends + 1); a.to(t0 + (t1 - t0) * s, p.x + (tx - p.x) * s, zlim(p.z + (z - p.z) * s + (r() - .5) * 5)); }
       a.to(t1, tx, z);
       const go = a.team === off ? d * Math.PI / 2 : -d * Math.PI / 2, order = near(chasers, x, z, t0);
