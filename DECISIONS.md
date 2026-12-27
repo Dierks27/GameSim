@@ -1142,3 +1142,10 @@ plays): somebody stood less than 1.3 yards from somebody else in 455 of them, 66
 - **Timeouts and quarter ends** have no spot on the field, so everybody and the ball stay where they were. Between plays the
   ball lies where the last one ended and is tossed to the next spot.
 - **Punt coverage** gets there: longer hang time and gunners who run the whole way (26 of 58 returns had ended with nobody near).
+
+## Sharper players (2026-12-27)
+
+The user wants them cleaner, "not video game quality". Bodies are smooth tubes (`Loft`) with stripes and numbers bent round them,
+and every position has a build (`BUILD`); linemen therefore get more room (`ROOM`). A man keeps his name and number until he walks to
+his next place, through timeouts, and from play to play for the same position. A quarterback who runs carries the ball himself.
+Visitors whose color is too pale for white jerseys get their other color for the numbers.

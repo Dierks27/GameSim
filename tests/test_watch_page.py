@@ -129,6 +129,26 @@ def test_what_the_user_saw_go_wrong_in_real_games():
     assert not stop["cut"] and not after["cut"] and max(x["jump"] for x in (pushed, ran, stop, after)) < .5
 
 
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not on this PC")
+def test_nobody_changes_into_somebody_else_during_a_timeout():
+    """After a play by the visitors a timeout keeps the same men; a quarterback who runs has the ball himself."""
+    js = """const P = require(process.argv[1]), ab = {h: "PHI", a: "HOU"}, nums = {a: {names: {Stroud: 7, Marks: 27}, pos: {QB: [7]}}}, b = {q: 1, off: "a", xc: null, side: 1, hs: 0, as: 0, down: 1, togo: 10, td: null};
+    const S = P.scenes([
+      {id: "1", ...b, kind: "run", x0: 60, x1: 55, who: "Marks", text: "W.Marks right end to PHI 45 for 5 yards."},
+      {id: "2", ...b, off: null, kind: "timeout", x0: null, x1: null, text: "Timeout, Texans"},
+      {id: "3", ...b, kind: "run", x0: 55, x1: 48, who: "Stroud", text: "C.Stroud scrambles right end to PHI 48 for 7 yards."},
+      {id: "4", ...b, kind: "run", x0: 48, x1: 47, who: "Stroud", text: "C.Stroud up the middle to PHI 47 for 1 yard."}], ab, nums);
+    let prev = null; const out = [];
+    for (const s of S) { const sc = P.build(s.play, prev); sc.actors.a.forEach((a, i) => { a.no = a.no == null ? i : a.no; });
+      out.push({off: sc.off, roles: sc.actors.a.map(a => a.role).join(), nos: sc.actors.a.map(a => a.no).join(), carrier: sc.carrier && [sc.carrier.role, sc.carrier.name]}); prev = P.leftAt(sc, sc.dur); }
+    console.log(JSON.stringify(out));"""
+    r = subprocess.run(["node", "-e", js, str(FIELD / "plays.js")], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert r.returncode == 0, r.stderr[-1500:]
+    run, stop, scramble, sneak = json.loads(r.stdout)
+    assert run["off"] == stop["off"] == "a" and (run["roles"], run["nos"]) == (stop["roles"], stop["nos"]) and run["carrier"] == ["RB", "Marks"]
+    assert scramble["carrier"] == sneak["carrier"] == ["QB", "Stroud"]
+
+
 # ---- the page ---------------------------------------------------------------------------------------------------------
 
 @pytest.fixture

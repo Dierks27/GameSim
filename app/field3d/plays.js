@@ -64,18 +64,18 @@ const Plays = (() => {
   /* Everybody gets room: the staged tracks are gone through 20 times a second, and whoever would stand inside somebody
      else is moved aside, smoothly. Whoever has the ball (sc.stars) keeps his line, the others go around him. A man on the
      ground takes more room than one on his feet. Also decides which way everybody looks. */
-  const FPS = 20, ROOM = .74, LONG = 1.05;
+  const FPS = 20, ROOM = a => /^(C|LG|RG|LT|RT|OL|DT|DL)$/.test(a.role) ? .84 : a.role === "DE" ? .8 : .74, LONG = 1.05;      // (a guard is wider than a receiver)
   function settle(sc) {
     const A = sc.actors.h.concat(sc.actors.a), R = sc.refs, all = A.concat(R), n = all.length, N = Math.ceil(sc.dur * FPS) + 2, dt = 1 / FPS, still = sc.still;
     const ox = new Float64Array(n), oz = new Float64Array(n), fall = new Float64Array(n), yaw = all.map((a, i) => sc.yaw0 && sc.yaw0[i] != null && !sc.cut ? sc.yaw0[i] : a.face), out = all.map(() => []);
-    const X = new Float64Array(n), Z = new Float64Array(n), bx = new Float64Array(n), bz = new Float64Array(n); let first = true;
+    const room = all.map(ROOM), X = new Float64Array(n), Z = new Float64Array(n), bx = new Float64Array(n), bz = new Float64Array(n); let first = true;
     for (let f = 0; f < N; f++) {
       const t = f * dt, live = t >= sc.snap, keep = Math.exp(-dt * (live ? 1.6 : 3)), px = ox.slice(), pz = oz.slice();
       const poses = all.map(a => a.poseNow(t)), w = all.map((a, i) => i >= A.length ? 2.5 : live && sc.stars.has(a) ? .03 : poses[i] && poses[i].p === "block" ? .7 : 1);
       for (let i = 0; i < n; i++) { const p = all[i].raw(t); bx[i] = p.x; bz[i] = p.z; ox[i] *= keep; oz[i] *= keep; X[i] = p.x + ox[i]; Z[i] = p.z + oz[i]; const down = poses[i] && (poses[i].p === "down" || poses[i].p === "tackle"); fall[i] += ((down ? 1 : 0) - fall[i]) * Math.min(1, dt * 9); }
       for (let it = 0; it < 14; it++) for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
         const dx0 = X[j] - X[i], dz0 = Z[j] - Z[i]; if (Math.abs(dx0) > 4 || Math.abs(dz0) > 4) continue;
-        const li = fall[i] > .3, lj = fall[j] > .3, need = 2 * ROOM - (li && lj ? .45 : li || lj ? .3 : 0); let bestD = 9, bdx = 0, bdz = 0;
+        const li = fall[i] > .3, lj = fall[j] > .3, need = room[i] + room[j] - (li && lj ? .45 : li || lj ? .3 : 0); let bestD = 9, bdx = 0, bdz = 0;
         for (let a = li ? -1 : 0; a <= (li ? 1 : 0); a++) for (let b = lj ? -1 : 0; b <= (lj ? 1 : 0); b++) {
           const dx = dx0 + b * LONG * fall[j] * Math.sin(yaw[j]) - a * LONG * fall[i] * Math.sin(yaw[i]), dz = dz0 + b * LONG * fall[j] * Math.cos(yaw[j]) - a * LONG * fall[i] * Math.cos(yaw[i]), q = Math.hypot(dx, dz);
           if (q < bestD) { bestD = q; bdx = dx; bdz = dz; }
@@ -128,7 +128,7 @@ const Plays = (() => {
 
   /* prev: {h: [[x, z] * 11], a: [...]} where everybody was left, or null for a cut */
   function build(play, prev) {
-    const r = rng(play.id), off = play.off || "h", dfn = off === "h" ? "a" : "h", d = off === "h" ? 1 : -1;
+    const r = rng(play.id), off = play.off || (prev && prev.off) || "h", dfn = off === "h" ? "a" : "h", d = off === "h" ? 1 : -1;
     const X = y => y - 50, kind = play.kind;
     const still = ["timeout", "period", "end", "note", "penalty"].includes(kind) || play.x0 == null;
     const x0 = X(play.x0 == null ? 50 : play.x0), xEnd = X(play.x1 == null ? (play.x0 == null ? 50 : play.x0) : play.x1);
@@ -139,7 +139,7 @@ const Plays = (() => {
     const px = u => x0 + d * u, pz = v => zb + d * v;
     let far = 0, n = 0, most = 0;
     const place = (form, team) => form.map(([role, u, v], i) => {
-      if (still && prev && prev[team] && prev[team][i]) { const [x, z] = prev[team][i], a = new Actor(role, x, z); a.fx = x; a.fz = z; a.team = team; a.face = (team === off ? d : -d) * Math.PI / 2; n++; return a; }   // a timeout: they stay where they are
+      if (still && prev && prev[team] && prev[team][i]) { const [x, z] = prev[team][i], a = new Actor(role, x, z); a.fx = x; a.fz = z; a.team = team; a.face = (team === off ? d : -d) * Math.PI / 2; n++; if (prev.cast) [a.role, a.plate, a.no] = prev.cast[team][i]; return a; }   // a timeout: they stay where and who they are
       if (kind === "kneel" && role === "QB") u = -2.8;
       const fx = clamp(px(u), -59, 59), fz = clamp(pz(v), -W + .5, W - .5), p = prev && prev[team] && prev[team][i];
       if (p) { const q = Math.hypot(p[0] - fx, p[1] - fz); far += q; most = Math.max(most, q); n++; }
@@ -153,7 +153,7 @@ const Plays = (() => {
       if (!still) { a.hold(S); if (LINE.test(a.role)) a.pose(set * .95, "crouch"); else a.pose(set * .95, "ready"); a.pose(S, null); }
     }
     const by = role => O.find(a => a.role === role) || O[0];
-    const ball = [], sc = { play, actors: { [off]: O, [dfn]: D }, ball, snap: S, d, x0, zb, cut, still, events: [], carrier: null, stars: new Set(), refs: [] };
+    const ball = [], sc = { play, actors: { [off]: O, [dfn]: D }, ball, snap: S, d, off, x0, zb, cut, still, events: [], carrier: null, stars: new Set(), refs: [] };
     const held = (t0, a) => { sc.stars.add(a); ball.push({ t: t0, held: a }); };
     const fly = (t0, t1, from, to, h, spin) => ball.push({ t: t0, t1, from, to, h, spin });
     const lie = (t0, x, z) => ball.push({ t: t0, at: [x, .15, z] });
@@ -208,7 +208,7 @@ const Plays = (() => {
       const ol = O.filter(a => /^(C|LG|RG|LT|RT|OL)$/.test(a.role) || (push > 0 && a.role === "TE")), dl = D.filter(a => /^(DE|DT|DL)$/.test(a.role));
       const pair = new Map(); ol.forEach((a, i) => { const k = a.role === "OL" ? null : BLOCKS[a.role]; if (k != null && dl[k]) pair.set(a, dl[k]); });
       if (!pair.size) { const free = dl.slice(); for (const a of ol) { free.sort((p, q) => Math.abs(p.fz - a.fz) - Math.abs(q.fz - a.fz)); if (free.length && Math.abs(free[0].fz - a.fz) < 1.6) pair.set(a, free.shift()); } }
-      const gap = 1.62, busy = new Set(pair.values());
+      const gap = 1.7, busy = new Set(pair.values());
       for (const a of ol) {
         const m = pair.get(a), wob = (r() - .5) * .7, drift = (r() - .5) * 1.1; a.pose(S + .1, "block");
         const x1 = a.fx + d * (push > 0 ? .35 : -.5), z1 = m ? (a.fz + m.fz) / 2 : a.fz, x2 = a.fx + d * (push + wob), z2 = z1 + drift;
@@ -226,7 +226,11 @@ const Plays = (() => {
     } else if (kind === "run" || kind === "kneel" || start === "run") {
       const qb = by("QB"), rb = by("RB"), q = qb.at(S), sneak = kind === "kneel";
       bring(x0, zb); fly(S, S + .28, [x0, .4, zb], [q.x, 1.1, q.z], .3, 0); held(S + .28, qb);
-      if (sneak) { qb.to(S + .8, q.x - d * .6, q.z); qb.pose(S + .8, "knee"); end = S + 1.4; sc.carrier = qb; }
+      if (play.qbRun) {                                                  // the quarterback keeps it: he looks for somebody, then he goes. A sneak goes at once
+        const quick = Math.abs(xEnd - x0) < 2.6 && !/scramble/i.test(txt), go = S + (quick ? .4 : 1.25); line(quick ? 1.2 : -1.4, go + .7); qb.name = P.man || null; sc.carrier = qb; if (!quick) qb.to(go, x0 - d * 7, zb - d * (side || 1) * .8);
+        for (const a of O) if (/^(WL|SL|WR|TE|RB)$/.test(a.role)) { const s = a.role === "RB" ? 3 : 7 + 6 * r(); a.to(go + .8, a.fx + d * s, a.fz * .92); const c = D[{ WL: 6, SL: 8, WR: 7, TE: 5, RB: 4 }[a.role]]; if (c) c.to(go + .8, a.fx + d * (s + 2.4), a.fz * .92); }
+        const td = play.td === off, t = carry(qb, go, xEnd, quick ? zb + (r() - .5) * 2 : pz(side * (5 + 9 * r()) || (r() - .5) * 8), d, D, O.filter(a => a !== qb), td); end = t + (td ? 2.6 : .9);
+      } else if (sneak) { qb.to(S + .8, q.x - d * .6, q.z); qb.pose(S + .8, "knee"); end = S + 1.4; sc.carrier = qb; }
       else {
         const hole = pz(side * (1.5 + 5.5 * r())), t1 = S + .75;
         line(1.4, S + 1.9); rb.to(t1, x0 - d * 4.7, zb + d * 1.5); qb.to(t1, x0 - d * 4.7, zb); qb.to(t1 + 1.4, x0 - d * 7, zb - d * 3 * (side || 1));
@@ -367,13 +371,13 @@ const Plays = (() => {
     const s = clamp((t - b.t) / (b.t1 - b.t), 0, 1), f = b.from, g = b.to;
     return { x: f[0] + (g[0] - f[0]) * s, y: f[1] + (g[1] - f[1]) * s + 4 * b.h * s * (1 - s), z: f[2] + (g[2] - f[2]) * s, fly: b, s };
   }
-  const leftAt = (sc, t) => { const b = ballAt(sc, t), o = { yaw: {}, ball: [clamp(b.x, -70, 70), clamp(b.z, -W - 2, W + 2)], zb: sc.still || sc.play.kind === "incomplete" || sc.play.kind === "spike" ? sc.zb : null }; for (const [k, l] of [["h", sc.actors.h], ["a", sc.actors.a], ["r", sc.refs]]) { const p = l.map(a => a.at(t)); o[k] = p.map(q => [q.x, q.z]); o.yaw[k] = p.map(q => q.yaw); } return o; };
+  const leftAt = (sc, t) => { const b = ballAt(sc, t), o = { off: sc.off, cast: { h: sc.actors.h.map(a => [a.role, a.plate, a.no]), a: sc.actors.a.map(a => [a.role, a.plate, a.no]) }, yaw: {}, ball: [clamp(b.x, -70, 70), clamp(b.z, -W - 2, W + 2)], zb: sc.still || sc.play.kind === "incomplete" || sc.play.kind === "spike" ? sc.zb : null }; for (const [k, l] of [["h", sc.actors.h], ["a", sc.actors.a], ["r", sc.refs]]) { const p = l.map(a => a.at(t)); o[k] = p.map(q => [q.x, q.z]); o.yaw[k] = p.map(q => q.yaw); } return o; };
 
   /* The tape as scenes: a touchdown is followed by its try. Each: {play, i (index in the tape), hs, as (score once it is over), try} */
-  function scenes(plays, abbr) {
-    const out = [];
+  function scenes(plays, abbr, numbers) {
+    const out = [], isQB = (team, name) => { const b = numbers && numbers[team], n = b && b.names && b.names[name]; return n != null && ((b.pos || {}).QB || []).includes(n); };
     plays.forEach((p, i) => {
-      p = { ...p, rec: recovers(p, abbr) };
+      p = { ...p, rec: recovers(p, abbr), qbRun: p.kind === "run" && !!p.off && (/\bscrambles?\b/i.test(words(p)) || isQB(p.off, p.who)) };
       if (!p.td || !p.xp) { out.push({ play: p, i, hs: p.hs, as: p.as }); return; }
       const add = p.xp === "good" ? 1 : p.xp === "two" ? 2 : 0, h = p.td === "h";
       out.push({ play: p, i, hs: p.hs - (h ? add : 0), as: p.as - (h ? 0 : add) });
