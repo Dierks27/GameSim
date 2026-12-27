@@ -104,6 +104,31 @@ def test_who_ends_up_with_a_loose_ball():
     assert out[4][3].split(",") == ["Smith", "Jones"]                    # (names, not the sentence that tells what will happen)
 
 
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not on this PC")
+def test_what_the_user_saw_go_wrong_in_real_games():
+    """An 'Illegal Block' penalty is no blocked punt; out of bounds is no tackle; a timeout moves nobody; the ball does not
+    jump; a punt returner is tackled by somebody."""
+    js = """const P = require(process.argv[1]), ab = {h: "MIN", a: "WAS"}, b = {q: 4, off: "h", xc: null, side: 0, hs: 0, as: 0, down: 1, togo: 10};
+    const S = P.scenes([
+      {id: "1", ...b, kind: "punt", x0: 21, xc: 84, x1: 87, text: "B.Thorson punts 63 yards to WAS 16. N.DeGennaro to WAS 23 for 7 yards. PENALTY on WAS-J.Bradley, Illegal Block Above the Waist, 10 yards, enforced at WAS 23."},
+      {id: "2", ...b, kind: "pass", x0: 29, xc: 44, x1: 44, side: 1, text: "K.Cousins pass short right to C.White pushed ob at MIN 44 for 15 yards."},
+      {id: "3", ...b, kind: "run", x0: 44, x1: 49, side: -1, text: "J.Mason left end ran ob at MIN 49 for 5 yards."},
+      {id: "4", ...b, off: null, kind: "timeout", x0: null, x1: null, text: "Two-minute warning"},
+      {id: "5", ...b, kind: "run", x0: 49, x1: 52, text: "J.Mason up the middle to WAS 48 for 3 yards."}], ab);
+    let prev = null, last = null; const out = [];
+    for (const s of S) { const sc = P.build(s.play, prev), ev = sc.events.map(e => e.e), a = P.ballAt(sc, 0), T = sc.events.find(e => e.e === "tackle" || e.e === "out");
+      let near = null; if (T && sc.carrier) { const w = T.e === "out" ? T.t : T.t + .2, q = sc.carrier.at(w); near = Math.min(...sc.actors[sc.carrier.team === "h" ? "a" : "h"].map(m => Math.hypot(m.at(w).x - q.x, m.at(w).z - q.z))); }
+      const e = P.ballAt(sc, sc.over); out.push({ev, near, z: Math.abs(e.z) > P.W, jump: last && !sc.cut ? Math.hypot(a.x - last.x, a.z - last.z) : 0, cut: sc.cut}); prev = P.leftAt(sc, sc.dur); last = P.ballAt(sc, sc.dur); }
+    console.log(JSON.stringify(out));"""
+    r = subprocess.run(["node", "-e", js, str(FIELD / "plays.js")], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert r.returncode == 0, r.stderr[-1500:]
+    punt, pushed, ran, stop, after = json.loads(r.stdout)
+    assert "loose" not in punt["ev"] and "tackle" in punt["ev"] and punt["near"] < 2.2
+    assert "out" in pushed["ev"] and "tackle" not in pushed["ev"] and pushed["z"] and pushed["near"] < 2.4
+    assert "out" in ran["ev"] and "tackle" not in ran["ev"] and ran["z"]
+    assert not stop["cut"] and not after["cut"] and max(x["jump"] for x in (pushed, ran, stop, after)) < .5
+
+
 # ---- the page ---------------------------------------------------------------------------------------------------------
 
 @pytest.fixture

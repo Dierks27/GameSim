@@ -432,7 +432,7 @@ def test_the_release_keeps_the_fixed_file_name_and_the_version_tag():
     assert "import gridsim; print(gridsim.__version__)" in rel
     assert "--clobber" in rel and "'--latest'" in rel and "^(FAIL|BLOCKED)\\s" in rel
     version = gridsim.__version__
-    assert re.fullmatch(r"\d{4}\.\d{1,2}\.\d{1,2}", version)                  # what the installer's version field accepts
+    assert re.fullmatch(r"\d{4}\.\d{1,2}\.\d{1,2}(\.\d{1,2})?", version)                  # what the installer's version field accepts
 
 
 def test_the_guide_explains_the_installer_before_the_manual_steps():

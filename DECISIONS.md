@@ -1133,3 +1133,12 @@ plays): somebody stood less than 1.3 yards from somebody else in 455 of them, 66
   the top speed.
 - **Figures are instanced:** one draw call per kind of part for all 64 people, about 45 calls in all, so officials and benches cost
   next to nothing. On a slow computer shadows go first, then the resolution, then the crowd's heads.
+
+## The field after the user's first evening with it (2026-12-27)
+
+- **Words after the play:** what happened is read from the sentence before "PENALTY on" and before the try. "Illegal Block Above
+  the Waist" had turned 34 of about 1,740 punts this season into blocked ones.
+- **Out of bounds** (over 3,000 plays this season): the runner steps out or is shoved out, no tackle.
+- **Timeouts and quarter ends** have no spot on the field, so everybody and the ball stay where they were. Between plays the
+  ball lies where the last one ended and is tossed to the next spot.
+- **Punt coverage** gets there: longer hang time and gunners who run the whole way (26 of 58 returns had ended with nobody near).

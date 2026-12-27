@@ -255,7 +255,8 @@ def test_the_version_is_a_release_date_and_the_same_everywhere():
     import re
 
     import gridsim
-    y, m, d = (int(x) for x in gridsim.__version__.split("."))
+    y, m, d, *second = (int(x) for x in gridsim.__version__.split("."))
+    assert len(second) <= 1                                        # (.1: the second release of that day)
     dt.date(y, m, d)                                               # a real date
     toml = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert re.search(r'^version = "(.+)"$', toml, re.M).group(1) == gridsim.__version__

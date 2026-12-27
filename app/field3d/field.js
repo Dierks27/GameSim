@@ -201,6 +201,8 @@
     else if (p === "knee") { legs(-1.45, 1.5, .1, 1.5); lean = .15; al = ar = -.7; el = er = -.8; }
     else if (p === "block") { legs(-.55, .75, .15, .45); lean = .3; al = ar = -1.3 + Math.sin(t * 7 + f.i) * .08; el = er = -.5; ol = .12; or = -.12; tip = -.2; }
     else if (p === "catch") { al = ar = -2.45; el = er = -.35; ol = .16; or = -.16; lean = .02; tip = -.45; }
+    else if (p === "shove") { const g = clamp(u / .16, 0, 1); legs(-.6, .7, .3, .3); lean = .35; al = ar = -1.35; el = er = lerp(-1.9, -.1, g); ol = .1; or = -.1; }
+    else if (p === "stumble") { lean = .62; al = -.4 + Math.sin(t * 13) * .7; ar = -.4 - Math.sin(t * 13) * .7; el = er = -.5; ol = -.7; or = .7; }
     else if (p === "wrap") { legs(-.6, .9, .1, .7); lean = .5; al = ar = -1.25; el = er = -.95; ol = .35; or = -.35; }
     else if (p === "throw") { const w = clamp(u / .45, 0, 1), g = clamp((u - .45) / .22, 0, 1); legs(-.35, .3, .3, .25); ar = -lerp(lerp(1.4, 2.6, w), .7, g); er = -lerp(lerp(1.5, 2.1, w), .15, g); or = lerp(.55, .1, g); al = -lerp(1.35, .3, g); el = -.3; twist = lerp(-.55, .45, g); lean = lerp(-.08, .3, g); }
     else if (p === "spike") { const w = clamp(u / .3, 0, 1), g = clamp((u - .3) / .12, 0, 1); ar = -lerp(3.0 * w, .5, g); er = -lerp(.9, .1, g); lean = lerp(-.1, .55, g); hop = .3 * Math.sin(Math.min(1, u / .45) * Math.PI); }
@@ -324,15 +326,16 @@
     txt = txt.replace(/\.? *PENALTY on.*$/s, ". Flag on the play.").replace(/\b[A-Z][a-zA-Z]{0,2}\.\s?(?=[A-Z])/g, "").replace(/\b(to|at) ([A-Z]{2,3}) (\d+)/g, (m, w, a, n) => c[a] ? `${w} the ${c[a]} ${n}` : m).replace(/\b[A-Z]{2,3}-/g, "").replace(/\b([A-Z]{2,3})\b/g, (m, a) => c[a] || m).replace(/\bob\b/g, "out of bounds").replace(/\bfor -(\d+)/g, "for a loss of $1").replace(/\bis GOOD\b/g, "is good!").replace(/TOUCHDOWN/g, "touchdown!").replace(/[A-Z]{4,}/g, m => m.toLowerCase());
     speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(txt.slice(0, 260)); u.rate = S.speed > 1 ? 1.5 : 1.12; speechSynthesis.speak(u);
   }
-  function say(txt) { const s = document.createElement("span"); s.textContent = txt; $("cap").replaceChildren(s); requestAnimationFrame(() => s.classList.add("on")); }
+  function say(txt) { const s = document.createElement("span"); s.textContent = txt.replace(/\bob\b/g, "out of bounds"); $("cap").replaceChildren(s); requestAnimationFrame(() => s.classList.add("on")); }
   function big(txt, small, color) { const b = $("big"); b.style.setProperty("--c", color || "#000"); b.children[0].textContent = txt; b.children[1].textContent = small || ""; b.classList.remove("on"); void b.offsetWidth; b.classList.add("on"); }
   function event(ev) {
     const e = S.list[S.n], p = e.play, joy = (k, sec) => S.joy = { k, until: clock.value + sec };
     if (ev.e === "tackle") { thud(p.kind === "sack" ? .55 : .35); whistle(); S.shake = p.kind === "sack" ? .8 : .3; if (p.kind === "sack") { showScreen("SACK!", "", team(p.off === "h" ? "a" : "h").color); joy(p.off === "h" ? "a" : "h", 2.5); } }
+    if (ev.e === "out") { whistle(); roar(.2, .6); }
     if (ev.e === "kick") thud(.5);
     if (ev.e === "catch") roar(p.x1 != null && Math.abs(p.x1 - p.x0) > 19 ? .5 : .24, 1);
     if (ev.e === "pick") { big("INTERCEPTED", team(p.off === "h" ? "a" : "h").name + " ball", team(p.off === "h" ? "a" : "h").color); roar(.55, 2); showScreen("INTERCEPTION", "", team(p.off === "h" ? "a" : "h").color); joy(p.off === "h" ? "a" : "h", 3.5); }
-    if (ev.e === "loose") { big(/block/i.test(p.text || "") ? "BLOCKED" : "FUMBLE", "", "#7a4b00"); roar(.5, 1.6); }
+    if (ev.e === "loose") { big(ev.blocked ? "BLOCKED" : "FUMBLE", "", "#7a4b00"); roar(.5, 1.6); }
     if (ev.e === "flag") { flag.visible = true; flag.position.set(ev.x, .2, ev.z); whistle(); }
     if (ev.e === "good" || ev.e === "nogood") { board(e.hs, e.as); if (e.try) { if (ev.e === "nogood") big("NO GOOD", "", "#555"); } else ev.e === "good" ? (big("IT'S GOOD", p.who ? `${p.who}, ${(/(\d+)[- ]yard field goal/i.exec(p.text || "") || [0, Math.round((p.off === "h" ? 100 - p.x0 : p.x0) + 18)])[1]} yards` : "", team(p.off).color), showScreen("IT'S GOOD!", "", team(p.off).color), joy(p.off, 3), cheering(p.off, .7)) : big("NO GOOD", "", "#555"); }
     if (ev.e === "safety") { big("SAFETY", "", "#7a0000"); board(e.hs, e.as); }
@@ -351,7 +354,7 @@
     opts.forEach(([l, v]) => { const b = document.createElement("button"); b.textContent = l; b.onclick = () => { S.asked = v; g.hidden = true; }; g.append(b); }); const s = document.createElement("span"); s.textContent = S.tries ? `${S.hits}/${S.tries}` : last ? "4th down!" : "Your call"; g.append(s); g.hidden = false;
   }
   function judge(p) {
-    if (!S.asked) return; const kick = ["punt", "field_goal"].includes(p.kind), ans = p.down === 4 ? (kick ? "kick" : "go") : Plays.how(p) === "run" ? "run" : "pass", ok = ans === S.asked || (p.down !== 4 && /aborted/i.test(p.text || "")); S.asked = null;
+    if (!S.asked) return; const kick = ["punt", "field_goal"].includes(p.kind), ans = p.down === 4 ? (kick ? "kick" : "go") : Plays.how(p) === "run" ? "run" : "pass", ok = ans === S.asked || (p.down !== 4 && /aborted/i.test(Plays.words(p))); S.asked = null;
     S.tries++; S.hits += ok; S.streak = ok ? S.streak + 1 : 0; return ok ? (S.streak > 2 ? `✔ ${S.streak} in a row! ` : "✔ Called it. ") : "✘ Fooled you. ";
   }
 

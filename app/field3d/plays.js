@@ -107,15 +107,21 @@ const Plays = (() => {
     if ((m = /^(.+?) to (.+)$/.exec(w))) return { qb: m[1], man: m[2] };
     return /^[A-Z]{2,3}$/.test(w) ? {} : { man: w || null, qb: w || null };          // (a team's letters: nobody in particular)
   }
+  // The sentence about the play itself. What follows it can use the same words for something else: "PENALTY on WAS, Illegal
+  // Block Above the Waist" is no blocked punt, "Fair Catch Interference" no fair catch, "extra point is BLOCKED" no blocked kick
+  const words = p => (p.text || "").replace(/\s*\bpenalty on\b[^]*$/i, "").replace(/(\btouchdown\b)[^]*$/i, "$1");
+  const isBlocked = p => (p.kind === "punt" || (p.kind === "field_goal" && !p.good)) && /\bblocked\b/i.test(words(p));
+  // did it end at the sideline? "ran" (stepped out by himself), "pushed" (by the other side) or null
+  const outOf = p => { const m = [...words(p).matchAll(/\b(ran|pushed|sacked) (?:ob|out of bounds)\b/gi)].pop(); return m ? (m[1].toLowerCase() === "ran" ? "ran" : "pushed") : null; };
   // how a play that ended in a fumble had started
   function how(p) {
-    const t = p.text || ""; if (p.kind !== "fumble") return p.kind;
+    const t = words(p); if (p.kind !== "fumble") return p.kind;
     if (/sacked|aborted/i.test(t)) return "sack"; if (/\bpass\b/i.test(t)) return "pass";
     return p.xc != null && p.x0 != null && (p.xc - p.x0) * (p.off === "h" ? 1 : -1) < -3 ? "sack" : "run";
   }
   // the team that ends up with a loose ball
   function recovers(p, abbr) {
-    if (p.td) return p.td; const o = p.off || "h", d = o === "h" ? "a" : "h", t = p.text || "", kick = ["punt", "kickoff", "field_goal"].includes(p.kind);
+    if (p.td) return p.td; const o = p.off || "h", d = o === "h" ? "a" : "h", t = words(p), kick = ["punt", "kickoff", "field_goal"].includes(p.kind);
     const m = [...t.matchAll(/recovered by ([A-Z]{2,3})\b/gi)].pop(), who = m && abbr && (m[1] === abbr.h ? "h" : m[1] === abbr.a ? "a" : null);
     return who || (/MUFFS catch, and recovers/.test(t) ? d : kick ? (p.turnover ? o : d) : p.turnover ? d : o);
   }
@@ -126,35 +132,46 @@ const Plays = (() => {
     const X = y => y - 50, kind = play.kind;
     const still = ["timeout", "period", "end", "note", "penalty"].includes(kind) || play.x0 == null;
     const x0 = X(play.x0 == null ? 50 : play.x0), xEnd = X(play.x1 == null ? (play.x0 == null ? 50 : play.x0) : play.x1);
-    const start = how(play), P = people(play), xc = play.xc == null ? null : X(play.xc), side = play.side || 0;
+    const txt = words(play), out = outOf(play), start = how(play), P = people(play), xc = play.xc == null ? null : X(play.xc), side = play.side || 0;
     const kicking = kind === "kickoff" ? [KO_KICK, KO_REC] : kind === "punt" ? [PUNT, PUNT_D] : kind === "field_goal" ? [FG, FG_D] : [OFF, DEF];
-    const zb = kicking[0] === OFF ? [-3, 0, 3][Math.floor(r() * 3)] : 0;
+    // the ball is put down where the last play ended, but never outside the hash marks; after an incomplete pass, where it was
+    const h0 = [-3, 0, 3][Math.floor(r() * 3)], was = prev && prev.ball, zb = kicking[0] === OFF ? (was ? (prev.zb != null ? prev.zb : clamp(was[1], -3, 3)) : h0) : 0;
     const px = u => x0 + d * u, pz = v => zb + d * v;
     let far = 0, n = 0, most = 0;
     const place = (form, team) => form.map(([role, u, v], i) => {
+      if (still && prev && prev[team] && prev[team][i]) { const [x, z] = prev[team][i], a = new Actor(role, x, z); a.fx = x; a.fz = z; a.team = team; a.face = (team === off ? d : -d) * Math.PI / 2; n++; return a; }   // a timeout: they stay where they are
+      if (kind === "kneel" && role === "QB") u = -2.8;
       const fx = clamp(px(u), -59, 59), fz = clamp(pz(v), -W + .5, W - .5), p = prev && prev[team] && prev[team][i];
       if (p) { const q = Math.hypot(p[0] - fx, p[1] - fz); far += q; most = Math.max(most, q); n++; }
       const a = new Actor(role, p ? p[0] : fx, p ? p[1] : fz); a.fx = fx; a.fz = fz; a.team = team; a.face = (team === off ? d : -d) * Math.PI / 2; return a;
     });
     const O = place(kicking[0], off), D = place(kicking[1], dfn), all = O.concat(D);
-    const cut = !prev || n < 22 || far / 22 > 15 || most > 42;
+    const cut = !prev || n < 22 || (!still && (far / 22 > 15 || most > 42));
     const set = still && prev ? .1 : cut ? .7 : clamp(Math.max(far / 22 / 6, most / 8.5), 1, 4), S = set + (still ? 0 : .75);   // S = the snap
     for (const a of all) {
       if (cut) a.k = [{ t: 0, x: a.fx, z: a.fz }]; else if (!still || !prev) a.to(set * (.9 + .1 * r()), a.fx, a.fz);
       if (!still) { a.hold(S); if (LINE.test(a.role)) a.pose(set * .95, "crouch"); else a.pose(set * .95, "ready"); a.pose(S, null); }
     }
     const by = role => O.find(a => a.role === role) || O[0];
-    const ball = [], sc = { play, actors: { [off]: O, [dfn]: D }, ball, snap: S, d, x0, cut, still, events: [], carrier: null, stars: new Set(), refs: [] };
+    const ball = [], sc = { play, actors: { [off]: O, [dfn]: D }, ball, snap: S, d, x0, zb, cut, still, events: [], carrier: null, stars: new Set(), refs: [] };
     const held = (t0, a) => { sc.stars.add(a); ball.push({ t: t0, held: a }); };
     const fly = (t0, t1, from, to, h, spin) => ball.push({ t: t0, t1, from, to, h, spin });
     const lie = (t0, x, z) => ball.push({ t: t0, at: [x, .15, z] });
+    // between two plays the ball does not jump to its new place: it lies where it was, then an official tosses it over
+    const bring = (x, z) => {
+      if (cut || !was || Math.hypot(was[0] - x, was[1] - z) < .6) return lie(0, x, z); const q = Math.hypot(was[0] - x, was[1] - z), a = set * .3, b = Math.min(set * .92, a + clamp(q / 14, .35, 1.3));
+      lie(0, was[0], was[1]); fly(a, b, [was[0], .3, was[1]], [x, .15, z], clamp(q / 9, .4, 2.6), 0); lie(b, x, z);
+    };
     const near = (list, x, z, t, skip = []) => list.filter(a => !skip.includes(a)).map(a => { const p = a.at(t); return [Math.hypot(p.x - x, p.z - z), a]; }).sort((p, q) => p[0] - q[0]).map(p => p[1]);
     const zlim = z => clamp(z, -W + 1.2, W - 1.2);
 
     // the carrier runs from where he is at t0 to (x, z); dir = the way his team attacks. Returns when he gets there.
+    const mayFumble = kind === "fumble" || ((kind === "punt" || kind === "kickoff") && play.turnover);
+    let picked = false;                                                  // a loose ball has been picked up: from here on it is the last run
     const carry = (a, t0, x, z, dir, chasers, friends, td) => {
-      const p = a.at(t0), dist = Math.abs(x - p.x), tx = td ? x + dir * 4.5 : x; z = zlim(z);
-      const t1 = t0 + Math.max(.55, (dist + Math.abs(z - p.z) * .55) / 8.3) + (td ? .5 : 0);
+      const p = a.at(t0), dist = Math.abs(x - p.x), tx = td ? x + dir * 4.5 : x, ob = !td && out && (!mayFumble || picked) ? out : null, sl = Math.abs(p.z) > 3 ? Math.sign(p.z) : Math.sign(side * d) || (r() > .5 ? 1 : -1);
+      z = ob ? sl * (W + .2) : zlim(z);
+      const t1 = t0 + Math.max(.55, ob ? Math.hypot(dist, z - p.z) / 8.4 : (dist + Math.abs(z - p.z) * .55) / 8.3) + (td ? .5 : 0);
       a.stop(t0); if (a.poseAt(t0) === "catch") a.pose(t0 + .05, null); const bends = dist > 9 ? Math.min(4, Math.floor(dist / 9)) : 0;
       for (let i = 1; i <= bends; i++) { const s = i / (bends + 1); a.to(t0 + (t1 - t0) * s, p.x + (tx - p.x) * s, zlim(p.z + (z - p.z) * s + (r() - .5) * 5)); }
       a.to(t1, tx, z);
@@ -163,13 +180,18 @@ const Plays = (() => {
       const come = (c, q, s, room, t) => { const ex = q.x - tx, ez = q.z - z, l = Math.hypot(ex, ez) || 1, g = Math.max(room, l * (1 - s)), k = l <= room ? 1 : g / l; c.to(t, tx + ex * k, z + ez * k); };
       order.forEach((c, i) => {
         const q = c.at(t0); c.stop(t0);
+        if (ob) {                                                        // one runs along with him and shoves him over the line, or pulls up
+          if (i) return come(c, q, .35 + .45 * r(), 3 + i * .5, t1); const shove = ob === "pushed"; c.to(t0 + (t1 - t0) * .6, q.x + (x - q.x) * .6, q.z + (z - q.z) * .6);
+          c.to(t1, x - dir * (shove ? .3 : 1.6), z - sl * (shove ? 1.45 : 3)); if (shove) { c.pose(t1 - .16, "shove", sl > 0 ? 0 : Math.PI); c.pose(t1 + .5, null); } return;
+        }
         if (!td && i < 2) {                                              // one brings him down, one wraps him up from the other side
-          const sd = q.z >= z ? 1 : -1, zs = i ? -near.side : near.side = sd, dt = i * .16; c.to(t0 + (t1 - t0) * .55, q.x + (x - q.x) * .5, q.z + (z - q.z) * .55 + (r() - .5) * 2);
+          c.fast = true; const sd = q.z >= z ? 1 : -1, zs = i ? -near.side : near.side = sd, dt = i * .16; c.to(t0 + (t1 - t0) * .55, q.x + (x - q.x) * .5, q.z + (z - q.z) * .55 + (r() - .5) * 2);
           c.to(t1 + dt, x - dir * (i ? -.9 : .35), z + zs * (i ? 1.5 : 1.2)); c.pose(t1 + dt - .14, i ? "wrap" : "tackle", i ? null : go);
         } else come(c, q, td ? (i < 3 ? .9 : .5 + .35 * r()) : .35 + .45 * r(), td ? 4 + i * .8 : 2.9 + i * .45, t1 + (td ? .2 : 0));
       });
       let m = 0; for (const f of friends) if (f !== a) { const q = f.at(t0); f.stop(t0); come(f, q, .2 + .5 * r(), 3.4 + .5 * m++, t1 + .2); }
-      sc.events.push({ t: t1, e: td ? "td" : "tackle", x: tx, z });
+      sc.events.push({ t: t1, e: td ? "td" : ob ? "out" : "tackle", x: tx, z });
+      if (ob) { if (ob === "pushed") { a.pose(t1, "stumble"); a.pose(t1 + .55, null); } a.to(t1 + .45, x + dir * .5, sl * (W + 1.4)); return t1 + .35; }
       if (td) {
         party(a, t1, tx, z, dir, friends);
       } else a.pose(t1, "down", go);
@@ -199,10 +221,11 @@ const Plays = (() => {
     if (still) {
       end = kind === "penalty" ? 2.6 : kind === "timeout" ? 1.8 : kind === "note" ? 1.6 : 3;
       lie(0, x0, zb);
+      if (was) ball[0].at = [was[0], .15, was[1]];
       if (kind === "penalty") sc.events.push({ t: .5, e: "flag", x: x0 + d * (2 + 4 * r()), z: zb + (r() - .5) * 14 });
     } else if (kind === "run" || kind === "kneel" || start === "run") {
       const qb = by("QB"), rb = by("RB"), q = qb.at(S), sneak = kind === "kneel";
-      lie(0, x0, zb); fly(S, S + .28, [x0, .4, zb], [q.x, 1.1, q.z], .3, 0); held(S + .28, qb);
+      bring(x0, zb); fly(S, S + .28, [x0, .4, zb], [q.x, 1.1, q.z], .3, 0); held(S + .28, qb);
       if (sneak) { qb.to(S + .8, q.x - d * .6, q.z); qb.pose(S + .8, "knee"); end = S + 1.4; sc.carrier = qb; }
       else {
         const hole = pz(side * (1.5 + 5.5 * r())), t1 = S + .75;
@@ -217,13 +240,13 @@ const Plays = (() => {
       }
     } else if (["pass", "incomplete", "interception", "sack", "spike", "fumble"].includes(kind)) {
       const qb = by("QB"), q = qb.at(S);
-      lie(0, x0, zb); fly(S, S + .3, [x0, .4, zb], [q.x, 1.2, q.z], .3, 0); held(S + .3, qb); sc.carrier = qb;
+      bring(x0, zb); fly(S, S + .3, [x0, .4, zb], [q.x, 1.2, q.z], .3, 0); held(S + .3, qb); sc.carrier = qb;
       if (kind === "spike") { qb.to(S + .5, q.x, q.z); fly(S + .55, S + .8, [q.x, 1.8, q.z], [q.x + d * 1.2, .15, q.z], .1, 1); lie(S + .8, q.x + d * 1.2, q.z); end = S + 1.4; }
       else {
         const cx = xc == null ? xEnd : xc, depth = (cx - x0) * d;
         const tT = S + clamp(1.5 + depth * .045, 1.35, 2.9), rush = tT + .9;
         line(-2.6, rush); qb.to(S + 1.1, x0 - d * 7.6, zb); 
-        const cands = O.filter(a => /^(WL|SL|WR|TE|RB)$/.test(a.role)), cz = zlim(pz(side ? side * (6 + 13 * r()) : (r() - .5) * 8));
+        const cands = O.filter(a => /^(WL|SL|WR|TE|RB)$/.test(a.role)), cz = zlim(pz(out && kind === "pass" ? (side || (r() > .5 ? 1 : -1)) * (13 + 9 * r()) : side ? side * (6 + 13 * r()) : (r() - .5) * 8));
         const cover = { WL: 6, SL: 8, WR: 7, TE: 5, RB: 4 };
         const routes = who => { for (const a of cands) {
           if (a === who) continue; const deep = 6 + 13 * r(), cutz = (r() - .5) * 14, s = a.role === "RB" ? .35 : 1;
@@ -235,7 +258,8 @@ const Plays = (() => {
           qb.name = P.qb || P.man || null; routes(null); const lost = clamp(xEnd, Math.min(x0 - d * 8, x0 + d * 3), Math.max(x0 - d * 8, x0 + d * 3)), sx = kind === "sack" ? xEnd : xc == null ? lost : xc, sz = zb + (r() - .5) * 6, t = S + 1.9 + Math.max(.6, Math.abs(sx - (x0 - d * 7.8)) / 7.5);
           qb.to(S + 1.9, x0 - d * 7.8, zb + (r() - .5) * 3); qb.to(t, sx, sz); qb.pose(t, "down", -d * Math.PI / 2);
           near(D, sx, sz, S + 1).slice(0, 2).forEach((c, i) => { const sd = c.at(S + 1).z >= sz ? 1 : -1, zs = i ? -near.side : near.side = sd; c.k = c.k.filter(k => k.t <= S + .75); c.to(S + 1.6, x0 - d * 2.5, zb + zs * 6.5); c.to(t + i * .15, sx + d * (i ? .9 : .3), sz + zs * (i ? 1.5 : 1.2)); c.pose(S + 1.1, null); c.pose(t + i * .15 - .15, i ? "wrap" : "tackle", i ? null : -d * Math.PI / 2); });
-          sc.events.push({ t, e: "tackle", x: sx, z: sz }); end = t + 1;
+          if (out && kind === "sack") { qb.stop(S + 1.9); end = carry(qb, S + 1.9, sx, 0, d, D, O.filter(a => a !== qb), false) + .9; }
+          else { sc.events.push({ t, e: "tackle", x: sx, z: sz }); end = t + 1; }
           if (kind === "fumble") end = loose(t, sx, sz);
         } else {
           const want = depth < 3 ? ["RB", "SL", "TE"] : depth > 18 ? ["WL", "WR", "SL"] : ["SL", "TE", "WL", "WR"];
@@ -245,7 +269,7 @@ const Plays = (() => {
           tgt.to(S + (tC - S) * .62, tgt.fx + d * Math.max(brk, .5), tgt.fz + (cz - tgt.fz) * .3); tgt.to(tC, legal, cz);
           const db = D[cover[tgt.role]] || D[4], p = db.at(S); db.to(S + (tC - S) * .62, p.x + d * Math.max(brk - 3, 0), p.z + (cz - p.z) * .4);
           qb.pose(tT - .45, "throw"); qb.pose(tT + .35, null); qb.hold(tT + .3);
-          sc.passer = qb; const to = kind === "fumble" ? (/ to (?:[A-Z][A-Za-z]{0,2}\.\s?)?([A-Z][\w'’-]+)/.exec(play.text || "") || [])[1] : P.man !== P.qb ? P.man : null; tgt.name = to || null; if (kind === "fumble") qb.name = null;
+          sc.passer = qb; const to = kind === "fumble" ? (/ to (?:[A-Z][A-Za-z]{0,2}\.\s?)?([A-Z][\w'’-]+)/.exec(txt) || [])[1] : P.man !== P.qb ? P.man : null; tgt.name = to || null; if (kind === "fumble") qb.name = null;
           if (kind === "interception") {
             db.to(tC, legal, cz); tgt.k.pop(); tgt.to(tC, legal - d * 1.6, zlim(cz + 1.2)); fly(tT, tC, [f.x, 2, f.z], [legal, 1.7, cz], hgt, 1); held(tC, db); db.pose(tC - .3, "catch"); db.pose(tC + .15, null);
             sc.events.push({ t: tC, e: "pick" }); sc.carrier = db; sc.switchAt = tC; tgt.name = null; db.name = P.by || null;
@@ -266,25 +290,25 @@ const Plays = (() => {
         }
       }
     } else if (kind === "punt" || kind === "kickoff") {
-      const k = kind === "punt" ? by("P") : by("K"), kx = k.fx, land = xc == null ? xEnd : xc, touch = /touchback/i.test(play.text || ""), oob = /out of bounds/i.test(play.text || "") && Math.abs(land - xEnd) < 6;
-      const lz = oob ? (side || 1) * d * (W + .8) : zlim((side || (r() - .5) * 2) * 9), blocked = kind === "punt" && /block/i.test(play.text || "");
+      const k = kind === "punt" ? by("P") : by("K"), kx = k.fx, land = xc == null ? xEnd : xc, touch = /touchback/i.test(txt), oob = /out of bounds/i.test(txt) && Math.abs(land - xEnd) < 6;
+      const lz = oob ? (side || 1) * d * (W + .8) : zlim((side || (r() - .5) * 2) * 9), blocked = isBlocked(play);
       let tK;
-      if (kind === "punt") { lie(0, x0, zb); fly(S, S + .6, [x0, .4, zb], [kx, 1, k.fz], .5, 1); held(S + .6, k); tK = S + 1.25; k.to(tK, kx + d * 2, k.fz); }
-      else { lie(0, x0, 0); tK = S + .9; k.to(tK, x0 - d * .4, -.3); }
+      if (kind === "punt") { bring(x0, zb); fly(S, S + .6, [x0, .4, zb], [kx, 1, k.fz], .5, 1); held(S + .6, k); tK = S + 1.25; k.to(tK, kx + d * 2, k.fz); }
+      else { bring(x0, 0); tK = S + .9; k.to(tK, x0 - d * .4, -.3); }
       k.pose(tK - .2, "kick"); k.pose(tK + .35, null); const from = kind === "punt" ? [kx + d * 2.6, 1, k.fz] : [x0, .2, 0];
-      sc.events.push({ t: tK, e: "kick" }); sc.kicker = k; sc.stars.add(k); k.name = P.man || null;
+      sc.events.push({ t: tK, e: "kick" }); sc.kicker = k; sc.stars.add(k); O.forEach(a => { if (a.role === "GN") a.fast = true; }); k.name = P.man || null;
       if (blocked) { fly(tK, tK + .5, from, [from[0] - d * 3, .2, from[2] + 2], 1.6, 0); end = loose(tK + .5, from[0] - d * 3, from[2] + 2); }
       else {
-        const ret = D[0], dist = Math.abs(land - from[0]), tC = tK + clamp(dist / 20, .8, 3.2);
-        fly(tK, tC, from, [land, oob ? .2 : 1.6, lz], clamp(dist / 2.8, 2, 22), 1);
-        O.forEach(a => { if (a === k) { a.to(tC, a.at(tK).x + d * 8, 0); return; } const p = a.at(S); a.hold(kind === "punt" && a.role !== "GN" ? tK : (kind === "punt" ? S : tC - .2)); a.to(tC + .2, p.x + d * (kind === "punt" ? (a.role === "GN" ? Math.min(dist * .82, 34) : 13) : 3), p.z * .85); });
+        const ret = D[0], dist = Math.abs(land - from[0]), tC = tK + (kind === "punt" ? clamp(dist / 14.5, .8, 4.3) : clamp(dist / 20, .8, 3.2));
+        fly(tK, tC, from, [land, oob ? .2 : 1.6, lz], clamp(dist / (kind === "punt" ? 2.4 : 2.8), 2, 26), 1);
+        O.forEach(a => { if (a === k) { a.to(tC, a.at(tK).x + d * 8, 0); return; } const p = a.at(S); a.hold(kind === "punt" && a.role !== "GN" ? tK : (kind === "punt" ? S : tC - .2)); a.to(tC + .2, p.x + d * (kind === "punt" ? (a.role === "GN" ? dist * .95 : dist * (.45 + .3 * r())) : 3), kind === "punt" && a.role === "GN" ? lz + Math.sign(p.z) * 3.5 : p.z * .85); });
         D.forEach(a => { if (a === ret) return; const p = a.at(S); a.hold(tK); if (kind === "punt") a.to(tC + .2, p.x + d * 10 * r(), p.z * .9); else a.hold(tC); });
-        ret.k = ret.k.filter(q => q.t <= S); if (!/onside/i.test(play.text || "")) ret.to(Math.max(tC - .4, S + .3), clamp(land, -59, 59), clamp(lz, -W, W));
+        ret.k = ret.k.filter(q => q.t <= S); if (!/onside/i.test(txt)) ret.to(Math.max(tC - .4, S + .3), clamp(land, -59, 59), clamp(lz, -W, W));
         if (oob) { lie(tC, land, lz); sc.events.push({ t: tC, e: "miss" }); end = tC + 1; sc.watch = ret; }
-        else if (/onside/i.test(play.text || "") || (play.turnover && (!/FUMBLES/.test(play.text || "") || /MUFFS/.test(play.text || "")))) end = loose(tC, land, lz);
+        else if (/onside/i.test(txt) || (play.turnover && (!/FUMBLES/.test(txt) || /MUFFS/.test(txt)))) end = loose(tC, land, lz);
         else {
           held(tC, ret); ret.pose(tC - .35, "catch"); ret.pose(tC + .15, null); sc.carrier = ret; sc.switchAt = tC;
-          const stay = touch || /fair catch/i.test(play.text || "") || Math.abs(xEnd - land) < 1, td = play.td === dfn;
+          const stay = touch || /fair catch/i.test(txt) || (!out && Math.abs(xEnd - land) < 1), td = play.td === dfn;
           if (play.turnover) { const xf = clamp(land - d * 15, -48, 48), t = carry(ret, tC + .1, xf, zlim(lz + (r() - .5) * 12), -d, O.filter(a => a !== k), D, false); end = loose(t, xf, ret.at(t).z); }
           else if (stay) { ret.hold(tC + .2); ret.pose(tC + .5, touch ? "knee" : null); end = tC + 1.3; }
           else end = carry(ret, tC + .1, xEnd, zlim(lz + (r() - .5) * 22), -d, O.filter(a => a !== k), D, td) + (td ? 2.6 : 1);
@@ -292,12 +316,12 @@ const Plays = (() => {
       }
     } else if (kind === "field_goal") {
       const h = by("H"), k = by("K"), spot = [x0 - d * 7, .15, zb], t0 = S + .55, tK = S + 1.15, goal = d * 60;
-      lie(0, x0, zb); fly(S, t0 - .1, [x0, .4, zb], [spot[0], .8, zb], .2, 1); ball.push({ t: t0 - .1, at: [spot[0], .3, zb] }); h.pose(S, "knee");
+      bring(x0, zb); fly(S, t0 - .1, [x0, .4, zb], [spot[0], .8, zb], .2, 1); ball.push({ t: t0 - .1, at: [spot[0], .3, zb] }); h.pose(S, "knee");
       k.hold(S + .55).to(tK, spot[0] - d * .5, zb - d * .3); k.pose(tK - .2, "kick"); k.pose(tK + .4, null); line(.2, tK + .8);
       sc.events.push({ t: tK, e: "kick" }); sc.kicker = k; sc.stars.add(k).add(h); k.name = P.man || null; sc.goal = goal;
-      if (!play.good && /block/i.test(play.text || "")) { fly(tK, tK + .45, spot, [x0 + d * 1, .2, zb + 3], 2, 0); end = loose(tK + .45, x0 + d, zb + 3); }
+      if (isBlocked(play)) { fly(tK, tK + .45, spot, [x0 + d * 1, .2, zb + 3], 2, 0); end = loose(tK + .45, x0 + d, zb + 3); }
       else {
-        const dist = Math.abs(goal - spot[0]), t = tK + clamp(dist / 24, 1.1, 2.7), wide = (r() > .5 ? 1 : -1) * (4.6 + 3 * r()), short = /short/i.test(play.text || "");
+        const dist = Math.abs(goal - spot[0]), t = tK + clamp(dist / 24, 1.1, 2.7), wide = (r() > .5 ? 1 : -1) * (4.6 + 3 * r()), short = /short/i.test(txt);
         if (!play.good && short) { fly(tK, t, spot, [goal - d * 3, .2, 1.5], dist / 4, 1); lie(t, goal - d * 3, 1.5); }
         else { fly(tK, t, spot, [goal, play.good ? 6.5 : 6, play.good ? (r() - .5) * 3 : wide], dist / 5, 1); const l = ball[ball.length - 1].to; fly(t, t + .8, l, [goal + d * 8, 1, l[2] * 1.4], 1, 1); lie(t + .8, goal + d * 8, l[2] * 1.4); }
         sc.events.push({ t, e: play.good ? "good" : "nogood" }); end = t + 1.6;
@@ -305,11 +329,11 @@ const Plays = (() => {
     }
     // the officials keep up with the play; both arms go up for a score, and the flag comes from one of them
     function officials() {
-      const boo = sc.events.find(e => e.e === "nogood"), yes = sc.events.find(e => e.e === "td" || e.e === "good"), kick = kind === "kickoff" || kind === "punt";
+      const off1 = sc.events.find(e => e.e === "out"), boo = sc.events.find(e => e.e === "nogood"), yes = sc.events.find(e => e.e === "td" || e.e === "good"), kick = kind === "kickoff" || kind === "punt";
       REFS.forEach(([role, u, v], i) => {
         const fx = clamp(px(kind === "field_goal" && role === "BJ" ? 200 : kick && role === "BJ" ? 66 : kick && i > 4 ? 40 : u), -61, 61), fz = kind === "field_goal" && role === "BJ" ? 5 : v, p = prev && prev.r && !cut ? prev.r[i] : null, a = new Actor(role, p ? p[0] : fx, p ? p[1] : fz);
         a.team = "r"; a.face = Math.atan2(x0 - fx, -fz) || 0; if (!still || !prev) a.to(set, fx, fz);
-        if (!still) { a.hold(S + .6); const e = ballAt(sc, end, true), far = Math.max(0, Math.abs(e.x - fx) - (role === "BJ" ? 9 : 5)) * Math.sign(e.x - fx); a.to(end, clamp(fx + far, -61, 61), fz); if (yes && yes.t < end) a.pose(Math.max(yes.t + .3, S + 1), "signal"); else if (boo) a.pose(boo.t + .3, "nogood"); }
+        if (!still) { a.hold(S + .6); const e = ballAt(sc, end, true), far = Math.max(0, Math.abs(e.x - fx) - (role === "BJ" ? 9 : 5)) * Math.sign(e.x - fx); a.to(end, clamp(fx + far, -61, 61), fz); if (yes && yes.t < end) a.pose(Math.max(yes.t + .3, S + 1), "signal"); else if (off1 && Math.abs(fz) > 26 && Math.sign(fz) === Math.sign(off1.z)) a.pose(off1.t + .2, "signal"); else if (boo) a.pose(boo.t + .3, "nogood"); }
         else if (kind === "penalty" && !i) { a.pose(.2, "point"); a.pose(1.8, null); }
         a.hold(sc.dur); sc.refs.push(a);
       });
@@ -319,8 +343,8 @@ const Plays = (() => {
       const mine = (play.rec || recovers(play)) === off, team = mine ? O : D, other = mine ? D : O, dir = mine ? d : -d, bx = clamp(x + (r() - .5) * 5, -59, 59), bz = zlim(z + (r() - .5) * 6);
       const w = near(team, bx, bz, t, [sc.carrier])[0] || team[1], l = near(other, bx, bz, t, [sc.carrier])[0], wp = w.at(t), tR = t + Math.max(.95, Math.hypot(wp.x - bx, wp.z - bz) / 8.5);
       fly(t, t + .45, [x, 1, z], [bx * .6 + x * .4, .15, bz * .6 + z * .4], .9, 0); fly(t + .45, tR, [bx * .6 + x * .4, .15, bz * .6 + z * .4], [bx, .2, bz], .5, 0);
-      sc.events.push({ t, e: "loose" });
-      w.stop(t).to(tR, bx, bz); if (l) { const zs = l.at(t).z >= bz ? 1 : -1; l.stop(t).to(tR + .1, bx, bz + zs * 1.25); l.pose(tR - .05, "tackle", dir * Math.PI / 2); }
+      sc.events.push({ t, e: "loose", blocked: isBlocked(play) });
+      picked = true; w.stop(t).to(tR, bx, bz); if (l) { const zs = l.at(t).z >= bz ? 1 : -1; l.stop(t).to(tR + .1, bx, bz + zs * 1.25); l.pose(tR - .05, "tackle", dir * Math.PI / 2); }
       held(tR, w); sc.carrier = w; sc.switchAt = tR; w.name = kind === "fumble" ? P.by || null : null;
       const td = play.td === (mine ? off : dfn);
       if (Math.abs(xEnd - bx) < 1.5 && !td) { w.pose(tR - .1, "down", dir * Math.PI / 2); return tR + 1.2; }
@@ -330,7 +354,7 @@ const Plays = (() => {
     if (kind === "kneel" && sc.carrier) sc.carrier.name = P.man || null;
     sc.over = end; sc.dur = end + (still ? .2 : .55); all.forEach(a => a.hold(sc.dur));
     ball.sort((a, b) => a.t - b.t);
-    for (const a of all) a.human(sc.stars.has(a) ? 13 : 9.4);
+    for (const a of all) a.human(sc.stars.has(a) || a.fast ? 13 : 9.4);
     officials(); for (const a of sc.refs) a.human(9); sc.yaw0 = prev && prev.yaw ? [...prev.yaw.h, ...prev.yaw.a, ...prev.yaw.r] : null; settle(sc);
     return sc;
   }
@@ -343,7 +367,7 @@ const Plays = (() => {
     const s = clamp((t - b.t) / (b.t1 - b.t), 0, 1), f = b.from, g = b.to;
     return { x: f[0] + (g[0] - f[0]) * s, y: f[1] + (g[1] - f[1]) * s + 4 * b.h * s * (1 - s), z: f[2] + (g[2] - f[2]) * s, fly: b, s };
   }
-  const leftAt = (sc, t) => { const o = { yaw: {} }; for (const [k, l] of [["h", sc.actors.h], ["a", sc.actors.a], ["r", sc.refs]]) { const p = l.map(a => a.at(t)); o[k] = p.map(q => [q.x, q.z]); o.yaw[k] = p.map(q => q.yaw); } return o; };
+  const leftAt = (sc, t) => { const b = ballAt(sc, t), o = { yaw: {}, ball: [clamp(b.x, -70, 70), clamp(b.z, -W - 2, W + 2)], zb: sc.still || sc.play.kind === "incomplete" || sc.play.kind === "spike" ? sc.zb : null }; for (const [k, l] of [["h", sc.actors.h], ["a", sc.actors.a], ["r", sc.refs]]) { const p = l.map(a => a.at(t)); o[k] = p.map(q => [q.x, q.z]); o.yaw[k] = p.map(q => q.yaw); } return o; };
 
   /* The tape as scenes: a touchdown is followed by its try. Each: {play, i (index in the tape), hs, as (score once it is over), try} */
   function scenes(plays, abbr) {
@@ -361,6 +385,6 @@ const Plays = (() => {
     });
     return out;
   }
-  return { build, ballAt, leftAt, scenes, how, W };
+  return { build, ballAt, leftAt, scenes, how, words, outOf, W };
 })();
 if (typeof module !== "undefined") module.exports = Plays;
