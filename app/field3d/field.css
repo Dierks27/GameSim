@@ -20,6 +20,7 @@ body { display: flex; flex-direction: column; border-radius: 14px; }
 .dn:empty { display: none !important; }
 #badge { font-weight: 750; font-size: 12px; letter-spacing: .06em; padding: 6px 10px; border-radius: 8px; background: rgba(10,12,20,.88); white-space: nowrap; }
 #badge.live { background: #d4232b; color: #fff; }
+#badge.slow { background: #3987e5; color: #fff; }
 #badge:empty { display: none; }
 #cap { position: absolute; left: 12px; right: 12px; bottom: 12px; text-align: center; pointer-events: none; }
 #cap span { display: inline-block; max-width: 860px; background: rgba(10,12,20,.85); padding: 8px 15px; border-radius: 10px; font-size: 15px; opacity: 0; transform: translateY(6px); transition: .25s; }
@@ -44,6 +45,7 @@ body { display: flex; flex-direction: column; border-radius: 14px; }
 #ctl .gap { flex: 1; }
 button { font: inherit; color: #f0efec; background: #2a2c34; border: 1px solid #3a3d47; border-radius: 8px; padding: 6px 12px; min-height: 36px; cursor: pointer; }
 button:hover { background: #363944; } button:focus-visible { outline: 2px solid #3987e5; outline-offset: 1px; }
+button:disabled { opacity: .45; cursor: default; }
 button.on { background: #3987e5; border-color: #3987e5; }
 #play { min-width: 52px; background: #3987e5; border-color: #3987e5; }
 @media (max-width: 620px) {

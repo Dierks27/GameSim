@@ -20,6 +20,7 @@ Network: only _http_get, only GET, only site.api.espn.com.
 from __future__ import annotations
 
 import copy
+import datetime as dt
 import gzip
 import json
 import math
@@ -34,6 +35,7 @@ import polars as pl
 
 from .config import Config
 from .engine import KNEELS, PENS, PENY, SPIKES, TWOA, TWOC, XPM, GameSim
+from .live import ET
 from .markets import ODDS_NAMES
 from .pools import K_COMP, K_INC, K_RUN, K_SACK, K_SCR
 
@@ -477,6 +479,56 @@ def _tape_from_frame(df: pl.DataFrame, season: int) -> dict:
     _finish_wp(plays, True)
     sub = _round(int(rows[0]["week"]), rows[0].get("season_type") == "POST", season)
     return _tape("replay", home, away, f"{sub}, {season} season", _link(plays))
+
+
+# --------------------------------------------------------------------------------------
+# What the field shows besides the plays
+# --------------------------------------------------------------------------------------
+NUMBER_GROUP = {"QB": "QB", "RB": "RB", "FB": "RB", "WR": "WR", "TE": "TE", "OL": "OL", "T": "OL", "G": "OL", "C": "OL", "OT": "OL", "OG": "OL",
+                "DL": "DL", "DE": "DL", "DT": "DL", "NT": "DL", "LB": "LB", "ILB": "LB", "OLB": "LB", "MLB": "LB", "DB": "DB", "CB": "DB",
+                "S": "DB", "SS": "DB", "FS": "DB", "K": "K", "P": "P"}
+
+
+def numbers(cfg: Config, season: int, home: str, away: str, week: int | None = None) -> dict:
+    """Real jersey numbers from the downloaded rosters: {"h" | "a": {"names": {last name: number}, "pos": {"QB": [...], ...}}}.
+    {} when there is no roster file (the field then makes up numbers that fit the position). Never downloads."""
+    path = cfg.resolve_path(cfg.data["cache_dir"]) / f"rosters_weekly_{season}.parquet"
+    if not path.exists():
+        return {}
+    want = ["team", "week", "position", "depth_chart_position", "jersey_number", "full_name", "status"]
+    try:
+        df = (pl.scan_parquet(path).filter(pl.col("team").is_in([home, away]) & pl.col("jersey_number").is_not_null()).select(want).collect())
+    except Exception:                                      # (another layout: numbers are decoration, never a reason to fail)
+        return {}
+    out = {}
+    for side, team in (("h", home), ("a", away)):
+        t = df.filter(pl.col("team") == team)
+        now = t.filter(pl.col("week") <= week) if week else t
+        t = now if now.height else t
+        if not t.height:
+            continue
+        t = t.filter(pl.col("week") == t["week"].max())
+        # two players of one name: the active one, then the one who has the ball more often
+        rank = {"QB": 0, "RB": 1, "WR": 2, "TE": 3, "K": 4, "P": 5}
+        rows = sorted(t.iter_rows(named=True), key=lambda r: (r["status"] != "ACT", rank.get(r["position"], 9), int(r["jersey_number"])))
+        names, pos = {}, {}
+        for r in rows:
+            n = int(r["jersey_number"])
+            names.setdefault(_last(r["full_name"]), n)
+            g = NUMBER_GROUP.get(r["depth_chart_position"] or "") or NUMBER_GROUP.get(r["position"] or "")
+            if g and r["status"] == "ACT" and n not in pos.setdefault(g, []):
+                pos[g].append(n)
+        out[side] = {"names": names, "pos": pos}
+    return out
+
+
+def sky(kickoff: dt.datetime | None) -> str:
+    """Day, Sunset or Night for the field, from the kickoff on the US East Coast."""
+    if kickoff is None:
+        return "Night"
+    h = kickoff.astimezone(ET)
+    h = h.hour + h.minute / 60
+    return "Day" if 6 <= h < 15.5 else "Sunset" if 15.5 <= h < 18.5 else "Night"
 
 
 # --------------------------------------------------------------------------------------

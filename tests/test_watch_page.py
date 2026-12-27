@@ -84,6 +84,7 @@ def test_every_kind_of_play_can_be_shown(tmp_path):
     assert r.returncode == 0, r.stderr[-1500:]
     out = json.loads(r.stdout)
     assert out["scenes"] > 200 and out["bad"] == []
+    assert out["inside"] < .2 and out["crowded"] < 3 and out["fastest"] < 45, out         # nobody stands in anybody, nobody teleports
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node is not on this PC")
@@ -154,7 +155,7 @@ def test_a_live_game_goes_to_the_field_with_your_pick_beside_it(page, monkeypatc
     assert not at.exception, [x.value for x in at.exception]
     assert at.selectbox[0].value == "7" and "🔴 Texans at Eagles · on now" in at.selectbox[0].options
     t = at.sent[-1]["tape"]
-    assert t["key"] == "live-7" and t["live"] and len(t["plays"]) == 2
+    assert t["key"] == "live-7" and t["live"] and len(t["plays"]) == 2 and t["sky"] == "Night" and t["numbers"] == {}
     assert t["home"]["color"] != t["away"]["color"] and t["home"]["name"] == "Eagles"
     assert "Jeff has the **Texans** for **80** 💥" in at.markdown[-1].value
 

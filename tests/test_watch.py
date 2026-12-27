@@ -421,3 +421,28 @@ def test_names():
     for full, last in (("C.J. Stroud", "Stroud"), ("A.St. Brown", "St. Brown"), ("Ma.Wilson", "Wilson"), ("Demetrius Knight Jr.", "Knight"),
                        ("J.Croskey-Merritt", "Croskey-Merritt"), ("Kenneth Walker III", "Walker"), (None, "")):
         assert W._last(full) == last
+
+
+# ---- what the field shows besides the plays ------------------------------------------------------------------------------
+
+def test_jersey_numbers_come_from_the_rosters(tmp_path, monkeypatch):
+    from gridsim.config import load_config
+    cfg = load_config()
+    cfg.raw["data"]["cache_dir"] = str(tmp_path)
+    assert W.numbers(cfg, 2026, "PHI", "HOU") == {}                             # no file: the field makes numbers up
+    row = lambda name, no, pos, week=3, status="ACT", team="PHI": {"team": team, "week": week, "position": pos, "depth_chart_position": pos,  # noqa: E731
+                                                                     "jersey_number": no, "full_name": name, "status": status}
+    pl.DataFrame([row("Al Smith", 90, "DT"), row("Bo Smith", 11, "WR"), row("Cy Jones Jr.", 7, "QB"), row("Cy Jones Jr.", 12, "QB", week=1),
+                  row("Di Old", 44, "LB", status="RES"), row("Ed Tackle", 71, "T"), row("Fy None", None, "K")]).write_parquet(tmp_path / "rosters_weekly_2026.parquet")
+    n = W.numbers(cfg, 2026, "PHI", "HOU")
+    assert set(n) == {"h"} and n["h"]["names"] == {"Smith": 11, "Jones": 7, "Old": 44, "Tackle": 71}
+    assert n["h"]["pos"] == {"QB": [7], "WR": [11], "DL": [90], "OL": [71]}
+    assert W.numbers(cfg, 2026, "PHI", "HOU", week=1)["h"]["names"] == {"Jones": 12}
+    pl.DataFrame({"x": [1]}).write_parquet(tmp_path / "rosters_weekly_2025.parquet")
+    assert W.numbers(cfg, 2025, "PHI", "HOU") == {}
+
+
+def test_the_sky_follows_the_kickoff():
+    import datetime as dt
+    at = lambda h, m=0: dt.datetime(2026, 12, 27, h, m, tzinfo=dt.timezone.utc)  # noqa: E731
+    assert [W.sky(at(18)), W.sky(at(21, 25)), W.sky(at(1, 15)), W.sky(at(14, 30)), W.sky(None)] == ["Day", "Sunset", "Night", "Day", "Night"]

@@ -39,6 +39,23 @@ def _near(a, b) -> bool:
         return False
 
 
+@st.cache_data(ttl=3600, show_spinner=False)
+def _numbers(season: int, home: str, away: str, week: int | None, stamp: str) -> dict:
+    return watch.numbers(common.cfg(), season, home, away, week)
+
+
+def dressed(tape: dict, season: int, week: int | None, kickoff: dt.datetime | None) -> dict:
+    """The tape with what else the field shows: the players' real numbers and the sky at kickoff."""
+    return {**tape, "numbers": _numbers(season, tape["home"]["abbr"], tape["away"]["abbr"], week, cfg.hash), "sky": watch.sky(kickoff)}
+
+
+def _when(x) -> dt.datetime | None:
+    try:
+        return dt.datetime.fromisoformat(str(x).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
 def my_pick(home: str, away: str, kickoff) -> str:
     """'Jeff has the Texans for 40.' for this very game, if somebody at the table picked it."""
     try:
@@ -114,7 +131,8 @@ if mode == LIVE:
             return
         tape = {**tape, "empty": f"{nick(g['away'])} at {nick(g['home'])} kicks off {common.clock(g.get('kickoff_utc')) or 'soon'}. "
                                  "Leave this open: the plays show up here by themselves."}
-        common.field(tape, f"live-{pick}")
+        ko = _when(g.get("kickoff_utc"))
+        common.field(dressed(tape, ko.year - (ko.month < 6) if ko else s["season"], None, ko), f"live-{pick}")
         now_is("on" if tape.get("live") else "over" if tape.get("final") else "before")
         if known != "over":
             new = board()                       # another game started or ended: the list above should say so
@@ -140,6 +158,17 @@ elif mode == REPLAY:
     def _replay(season: int, gid: str, stamp: str) -> dict:
         return watch.tape_pbp(common.cfg(), season, gid)
 
+    @st.cache_data(ttl=3600, show_spinner=False)
+    def _kick(season: int, gid: str) -> dt.datetime | None:
+        import polars as pl
+
+        from gridsim.data import load_schedules
+        from gridsim.live import kickoff_utc
+        try:
+            return kickoff_utc(load_schedules(common.cfg()).filter(pl.col("game_id") == gid).to_dicts()[0])
+        except Exception:                              # (only the color of the sky)
+            return None
+
     seasons = list(range(s["season"], s["season"] - 3, -1))
     c1, c2, c3 = st.columns([1, 1, 3])
     season = c1.selectbox("Season", seasons, key="p_w_season")
@@ -157,7 +186,7 @@ elif mode == REPLAY:
     week = c2.selectbox("Week", weeks, key=f"p_w_week_{season}")
     these = {g["game_id"]: g for g in done if g["week"] == week}
     gid = c3.selectbox("Game", list(these), format_func=lambda i: f"{nick(these[i]['away'])} at {nick(these[i]['home'])}", key=f"p_w_game_{season}_{week}")
-    common.field(_replay(season, gid, cfg.hash), f"replay-{gid}")
+    common.field(dressed(_replay(season, gid, cfg.hash), season, week, _kick(season, gid)), f"replay-{gid}")
     st.caption("No spoilers: the final score is not shown, and the bar under the field only fills in as you watch. "
                "Where the ball went is real; how the players move around it is acted out by GridSim.")
 
@@ -189,5 +218,6 @@ else:
             except Exception as ex:
                 st.error(f"That game could not be simulated ({type(ex).__name__}: {ex}).")
                 st.stop()
-    common.field(ss["w_tape"]["tape"], f"sim-{gid}-{cur['seed']}")
+    from gridsim.live import kickoff_utc
+    common.field(dressed(ss["w_tape"]["tape"], season, week, kickoff_utc(g)), f"sim-{gid}-{cur['seed']}")
     st.caption("One made-up game out of the thousands GridSim plays for its numbers, so don't read it as a prediction.")
