@@ -1119,3 +1119,17 @@ tries a game were simulated; since 2019 there were 4 real ones of 69+ yards in e
 - **Replay of 2026, weeks 1-15** (224 games, 400 sims, same seed, learning off): simulated totals −0.35 ± 0.06 a game; squared distance to the closing
   total 12.1 → 11.0 (−1.1 ± 0.4); against the results nothing measurable (miss +0.07 ± 0.06, CRPS margin −0.01 ± 0.04, Brier −0.001 ± 0.002).
   Kept because the old kicks cannot happen, not because it predicts better.
+
+## Room for every player on the field (2026-12-27)
+
+The user's first complaint after watching real games: players line up inside each other. Measured on three real games (468
+plays): somebody stood less than 1.3 yards from somebody else in 455 of them, 66% of the time.
+
+- **Staging:** linemen 2 yards apart and the two lines 2.4; every blocker squares up with one man, 1.6 apart; one tackler goes
+  down beside the runner, one wraps him up, everybody else stops short of the pile.
+- **`settle` (plays.js):** the staged tracks are walked through 20 times a second and overlaps pushed apart, smoothly. Whoever
+  has the ball keeps his line. Nobody covers more than 13 yards a second on average between two way points.
+- **Now:** less than 1.1 yards apart about 1% of the time, less than 0.75 about 0.02%. `tests/field3d_check.js` guards both and
+  the top speed.
+- **Figures are instanced:** one draw call per kind of part for all 64 people, about 45 calls in all, so officials and benches cost
+  next to nothing. On a slow computer shadows go first, then the resolution, then the crowd's heads.

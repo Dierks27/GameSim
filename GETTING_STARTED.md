@@ -210,7 +210,12 @@ buttons at the top:
 Under the field: pause, previous and next play, **Next score**, and the speed (1×, 2×, 4×, half). **Camera** changes
 between TV, Behind the offense, Sky and Sideline; drag the picture to look around and double-click to put it back.
 **Call it** stops before every snap and asks you run or pass (on fourth down: go for it or kick) and keeps count of how
-often you were right. 🔇 turns the crowd on, ⛶ fills the screen.
+often you were right. **Instant replay** shows the last play again in slow motion from up close. **Sky** changes the weather:
+day, sunset, night, rain or snow (Auto follows the kickoff time). 🎙 turns on an announcer who reads the plays with your
+computer's own voice, 🔇 turns the crowd on, ⛶ fills the screen.
+
+The players named in a play wear their real jersey numbers. The others wear numbers from the same team's roster that fit
+the position, not necessarily those of whoever was really on the field.
 
 Where the ball was snapped, caught and stopped is real. How the players run around it is acted out by GridSim, because
 nobody gives that away for free. The live plays come from a free public feed that needs no key and no account; it could

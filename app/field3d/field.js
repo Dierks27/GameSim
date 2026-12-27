@@ -357,7 +357,7 @@
     const sc = S.sc, p = sc ? sc.play : {}, d = sc ? sc.d : 1, mode = CAMS[S.cam], tall = innerWidth / Math.max(1, $("stage").clientHeight) < 1, far = (tall ? 1.35 : 1) * S.zoom;
     let bx = b.x, bz = b.z; const td = sc && p.td && S.t > sc.over - 2.4 && sc.carrier;
     if (S.replay && sc) { const a = -.9 + (S.t - sc.snap) * .13, q = 13 * far; wantL.set(bx, 1.5, bz); wantE.set(bx + Math.sin(a) * q * d, 3.6, bz + Math.cos(a) * q); }
-    else if (mode === "TV" && td) { const q = sc.carrier.at(S.t), a = (S.t - sc.over) * .28, s = p.td === "h" ? 1 : -1; wantL.set(q.x, 3.7, q.z); wantE.set(q.x + s * Math.cos(a) * 12 * far, 3.2, q.z + Math.sin(a) * 9 * far + 2); }
+    else if (mode === "TV" && td) { const q = sc.carrier.at(S.t), a = (S.t - sc.over) * .28, s = p.td === "h" ? 1 : -1; wantL.set(q.x, 3.7, q.z); const ex = q.x + s * Math.cos(a) * 12 * far, over = Math.max(0, Math.abs(ex) - 59); wantE.set(clamp(ex, -59, 59), 3.2, q.z + Math.sin(a) * 9 * far + 2 + (q.z > 0 ? -1 : 1) * over * .9); }     // (not through the goal post)
     else if (mode === "TV" && sc && p.kind === "field_goal") { wantL.set(d * 60, 4.5, 0); wantE.set(sc.x0 - d * 24 * far, 9, 7); }
     else if (mode === "TV" && sc && p.kind === "kickoff" && S.t < sc.snap + 2) { wantL.set(sc.x0 + d * 26, 2, 0); wantE.set(sc.x0 - d * 20 * far, 12, 9); }
     else if (mode === "Behind") { const s = sc && sc.switchAt && S.t > sc.switchAt && !["pass", "fumble"].includes(p.kind) ? -d : d; wantL.set(bx + s * 11, 1, bz * .8); wantE.set(bx - s * 15 * far, 7.5 * far, bz * .75); }
@@ -373,7 +373,7 @@
   let last = 0, slow = 0, frames = 0;
   function draw(now) {
     requestAnimationFrame(draw); const real = Math.min(.1, (now - last) / 1000 || .016); last = now; if (document.hidden) return;
-    frames++; if (frames > 20 && frames < 400) { slow = slow * .95 + real * .05; if (slow > .045 && gl.shadowMap.enabled) { gl.shadowMap.enabled = sun.castShadow = false; scene.traverse(o => { if (o.material) o.material.needsUpdate = true; }); slow = .02; } else if (slow > .045 && heads && heads.visible) { heads.visible = false; few = true; slow = .02; } else if (slow > .045 && ratio > 1) { ratio = 1; gl.setPixelRatio(1); size(); slow = .02; } }
+    frames++; if (frames > 20 && frames < 400) { slow = slow * .95 + real * .05; if (slow > .045 && gl.shadowMap.enabled) { gl.shadowMap.enabled = sun.castShadow = false; scene.traverse(o => { if (o.material) o.material.needsUpdate = true; }); slow = .02; } else if (slow > .045 && ratio > 1) { ratio = 1; gl.setPixelRatio(1); size(); slow = .02; } else if (slow > .07 && heads && heads.visible) { heads.visible = false; few = true; slow = .02; } }
     clock.value += real; cheer.value = Math.max(0, cheer.value - real * .22);
     const sc = S.sc; let b = { x: 0, y: .15, z: 0 };
     if (sc && S.list[S.n]) {
