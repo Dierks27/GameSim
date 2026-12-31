@@ -354,16 +354,17 @@ def _blank(**kw) -> dict:
     return p
 
 
-_RE_TO = re.compile(r"Timeout #(\d) by ([A-Z]{2,3})\b")
+_RE_TO = re.compile(r"Timeout #(\d) by ([A-Z]{2,3})\b(?: at (\d*:\d\d))?")
 _RE_CHAL = re.compile(r"([A-Z][\w. ]*?) challenged [^()]*?\(Timeout #(\d)[^)]*\)")
 
 
 class _Timeouts:
     """Timeouts left, [home, away], read from the plain sentences in the order they happened. The gamebook numbers them
-    ("Timeout #2 by KC", and "(Timeout #1.)" after a challenge that was lost), so one that is missing does no harm."""
+    ("Timeout #2 by KC at 01:12", and "(Timeout #1.)" after a challenge that was lost), so one that is missing does no
+    harm. Now and then it gives two of them the same number: another clock means another timeout."""
 
     def __init__(self, home: str, away: str, playoff: bool = False):
-        self.sides, self.playoff, self.part, self.left = (home, away), playoff, 0, [3, 3]
+        self.sides, self.playoff, self.part, self.left, self.told = (home, away), playoff, 0, [3, 3], set()
 
     def _full(self, q: int) -> int:
         return 3 if q <= 4 or self.playoff else 2
@@ -372,12 +373,14 @@ class _Timeouts:
         """What is left once this has happened. taken_by: a team that called one without a number (simulated games)."""
         part = 1 if q <= 2 else 2 if q <= 4 else 3 + (q - 5) // 2       # a half; in the playoffs two overtimes make one
         if part != self.part:
-            self.part, self.left = part, [self._full(q)] * 2
-        for team, n in ([(_ab(m[2]), m[1]) for m in _RE_TO.finditer(text)]
-                        + [(self._called(m[1]), m[2]) for m in _RE_CHAL.finditer(text)]):
+            self.part, self.left, self.told = part, [self._full(q)] * 2, set()
+        for team, n, clock in ([(_ab(m[2]), m[1], m[3]) for m in _RE_TO.finditer(text)]
+                               + [(self._called(m[1]), m[2], None) for m in _RE_CHAL.finditer(text)]):
             if team in self.sides:
-                i = self.sides.index(team)
-                self.left[i] = max(0, min(self.left[i], self._full(q) - int(n)))
+                i, one = self.sides.index(team), (team, q, clock)
+                less = 1 if clock and one not in self.told else 0
+                self.told.add(one)
+                self.left[i] = max(0, min(self.left[i] - less, self._full(q) - int(n)))
         if taken_by in self.sides:
             self.left[self.sides.index(taken_by)] = max(0, self.left[self.sides.index(taken_by)] - 1)
         return list(self.left)
@@ -596,18 +599,20 @@ def _http_get(url: str, timeout: float) -> bytes:
 
 def _ask(url: str, parse, now: float | None = None):
     """parse(json) -> (answer, game_on), cached: several pages may ask every second, the network is asked every 8 s."""
-    now = time.monotonic() if now is None else float(now)
+    real, now = now is None, time.monotonic() if now is None else float(now)
     with _LIVE_LOCK:
         lock = _URL_LOCKS.setdefault(url, threading.Lock())
     with lock:                                             # (two browser tabs: the second waits for the first's answer)
         c = _LIVE.get(url)
+        now = max(now, time.monotonic()) if real else now  # (it may have waited for the first one's answer)
         if c is None or not 0 <= now - c["at"] < c["ttl"]:
             c = c or {"data": None, "why": ""}
             try:
                 data, on = parse(json.loads(_http_get(url, TIMEOUT_S)))
                 c = {"at": now, "ttl": FAST_S if on else SLOW_S, "data": data, "why": ""}
             except Exception as e:                         # keep the last good answer; try again soon
-                c = {**c, "at": now, "ttl": FAST_S, "why": type(e).__name__}
+                took = time.monotonic() - now if real else 0.0       # (one that hangs is left alone for a while longer)
+                c = {**c, "at": now + took, "ttl": max(FAST_S, 3 * took), "why": type(e).__name__}
             with _LIVE_LOCK:
                 if len(_LIVE) > 40:
                     _LIVE.pop(min(_LIVE, key=lambda k: _LIVE[k]["at"]))
@@ -646,6 +651,41 @@ def _sides(comp: dict) -> dict:
     return {"h" if c.get("homeAway") == "home" else "a": c for c in comp.get("competitors") or []}
 
 
+_SOON: dict = {"job": None, "last": None}
+
+
+def scoreboard_soon(patience: float = 1.5) -> list[dict]:
+    """scoreboard() for a page that must not wait: it is asked in the background, and after `patience` seconds the last
+    answer has to do (LiveUnavailable when there is none yet). One question at a time, and only its first seconds are
+    waited for, so a connection that hangs does not slow down every click."""
+    def ask(job):
+        try:
+            job["data"] = _SOON["last"] = scoreboard()
+        except BaseException as e:  # noqa: BLE001        (told to whoever waits below)
+            job["error"] = e
+    with _LIVE_LOCK:
+        job = _SOON["job"]
+        if job is None or not job["thread"].is_alive():
+            job = _SOON["job"] = {"at": time.monotonic()}
+            job["thread"] = threading.Thread(target=ask, args=(job,), daemon=True)
+            job["thread"].start()
+    job["thread"].join(max(0.0, patience - (time.monotonic() - job["at"])))
+    if "error" in job:
+        raise job["error"]
+    data = job.get("data", _SOON["last"])
+    if data is None:
+        raise LiveUnavailable("ESPN's live feed has not answered yet.")
+    return copy.deepcopy(data)
+
+
+def _state(typ: dict) -> str:
+    """"pre", "in", "post", or "off": postponed or called off (the feed says "post" and 0-0 for those)."""
+    state = typ.get("state") or "pre"
+    if state == "post" and typ.get("completed") is False:
+        return "off" if re.search("POSTPONED|CANCEL|SUSPENDED|ABANDONED", typ.get("name") or "") else "in"
+    return state
+
+
 def _left(v) -> int | None:
     return int(v) if isinstance(v, (int, float)) and 0 <= v <= 3 else None
 
@@ -661,7 +701,7 @@ def _parse_board(js: dict) -> tuple[list[dict], bool]:
             sit = comp.get("situation") or {}
             dd = sit.get("downDistanceText")
             out.append({"espn_id": str(ev["id"]), "home": _ab(s["h"]["team"]["abbreviation"]), "away": _ab(s["a"]["team"]["abbreviation"]),
-                        "state": (st.get("type") or {}).get("state") or "pre", "detail": _detail(st),
+                        "state": _state(st.get("type") or {}), "detail": _detail(st),
                         "home_score": _score(s["h"].get("score")), "away_score": _score(s["a"].get("score")),
                         "kickoff_utc": ev.get("date") or comp.get("date"),
                         "down_distance": _RE_ALIAS.sub(lambda m: ALIAS[m[1]], dd) if dd else None,
@@ -673,7 +713,7 @@ def _parse_board(js: dict) -> tuple[list[dict], bool]:
 
 
 def scoreboard(now: float | None = None) -> list[dict]:
-    """This week's games: [{espn_id, home, away, state: pre|in|post, detail, home_score, away_score, kickoff_utc,
+    """This week's games: [{espn_id, home, away, state: pre|in|post|off, detail, home_score, away_score, kickoff_utc,
     down_distance, possession, timeouts: [home, away] left or None}]. now: a clock reading in seconds instead of time.monotonic() (tests)."""
     return _ask(f"{ESPN}/scoreboard", _parse_board, now)
 

@@ -310,6 +310,41 @@ def test_scoreboard(monkeypatch):
     assert W._detail({"period": 5, "displayClock": "6:20", "type": {"state": "in"}}) == "OT 6:20"
 
 
+def test_a_postponed_game_is_not_a_tie(monkeypatch):
+    def state(name, completed, state="post"):
+        js = board(state=state)
+        typ = js["events"][0]["competitions"][0]["status"]["type"]
+        typ.update(name=name, completed=completed)
+        return W._parse_board(js)[0][0]["state"]
+    assert [state("STATUS_FINAL", True), state("STATUS_POSTPONED", False), state("STATUS_CANCELED", False)] == ["post", "off", "off"]
+    assert state("STATUS_END_OF_GAME", False) == "in" and state("STATUS_IN_PROGRESS", False, "in") == "in"
+
+
+def test_a_page_never_waits_for_a_feed_that_hangs(monkeypatch):
+    import threading
+    import time
+    gate, calls = threading.Event(), []
+    monkeypatch.setattr(W, "_SOON", {"job": None, "last": None})
+
+    def slow():
+        calls.append(1)
+        gate.wait(20)
+        return [{"espn_id": "1"}]
+    monkeypatch.setattr(W, "scoreboard", slow)
+    t = time.monotonic()
+    for _ in range(4):
+        with pytest.raises(W.LiveUnavailable):
+            W.scoreboard_soon(patience=.3)
+    assert time.monotonic() - t < 2 and len(calls) == 1             # only the first one waits, and nobody asks twice
+    gate.set()
+    W._SOON["job"]["thread"].join(5)
+    assert W.scoreboard_soon() == [{"espn_id": "1"}]
+    gate.clear()                                                    # it hangs again: the last answer has to do
+    assert W.scoreboard_soon(patience=.2) == [{"espn_id": "1"}]
+    gate.set()
+    W._SOON["job"]["thread"].join(5)
+
+
 def test_asks_the_network_rarely(monkeypatch):
     calls, answer = [], {"js": board()}
 
@@ -460,6 +495,7 @@ def test_timeouts_are_counted_from_the_gamebook():
     assert t.after(2, "D.Jones pass. New York Giants challenged the pass completion ruling, and the play was Upheld. The ruling on the "
                       "field stands. (Timeout #1.)") == [2, 2]
     assert t.after(2, "Kansas City challenged the fumble ruling, and the play was REVERSED. A.Gray to KC 40.") == [2, 2]      # a challenge that was won is free
+    assert t.after(2, "Timeout #2 by NYG at 00:30.") == [2, 1] and t.after(2, "Timeout #2 by NYG at 00:21.") == [2, 0]         # (one number for two of them)
     assert t.after(2, "Timeout #3 by NYG at 00:12.") == [2, 0]                                                                 # one was missed: the number counts
     assert t.after(3, "Kickoff.") == [3, 3] and t.after(4, "Timeout #4 by NYG at 00:03.") == [3, 0]
     assert t.after(5, "Kickoff.") == [2, 2] and t.after(5, "Timeout #2 by KC at 01:00.") == [0, 2]

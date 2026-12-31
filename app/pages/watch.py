@@ -103,6 +103,8 @@ if mode == LIVE:
         m = f"{nick(g['away'])} at {nick(g['home'])}"
         if g["state"] == "in":
             return f"🔴 {m} · on now"
+        if g["state"] == "off":
+            return f"{m} · {g.get('detail') or 'postponed'}"
         return f"{m} · {'finished' if g['state'] == 'post' else common.clock(g.get('kickoff_utc')) or 'not started'}"
 
     by = {g["espn_id"]: g for g in games}
@@ -129,7 +131,7 @@ if mode == LIVE:
             now_is("down")
             st.warning(f"{ex} This page keeps trying by itself.")
             return
-        tape = {**tape, "empty": f"{nick(g['away'])} at {nick(g['home'])} kicks off {common.clock(g.get('kickoff_utc')) or 'soon'}. "
+        tape = {**tape, "empty": f"{nick(g['away'])} at {nick(g['home'])}: {g.get('detail') or 'postponed'}." if g["state"] == "off" else f"{nick(g['away'])} at {nick(g['home'])} kicks off {common.clock(g.get('kickoff_utc')) or 'soon'}. "
                                  "Leave this open: the plays show up here by themselves."}
         ko = _when(g.get("kickoff_utc"))
         common.field(dressed(tape, ko.year - (ko.month < 6) if ko else s["season"], None, ko), f"live-{pick}")

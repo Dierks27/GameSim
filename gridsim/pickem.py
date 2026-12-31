@@ -160,21 +160,26 @@ def started(game: dict, now: dt.datetime | None = None) -> bool:
     return ko is not None and ko <= (now or dt.datetime.now(dt.timezone.utc))
 
 
+OVER_BY = dt.timedelta(hours=4, minutes=30)                       # even an overtime game with a delay is done by then
+
+
 # ---- games that are on (gridsim.watch.scoreboard) -------------------------------------------------------------------
 
 def live_rows(games: list[dict], board: list[dict] | None) -> dict:
     """{game_id: the live scoreboard's row of that very game}. Two teams can meet twice in a season, so the kickoff has
     to fit as well."""
     from .live import kickoff_utc
-    out = {}
+    out, by = {}, {}
+    for g in games:
+        by.setdefault((g["home_team"], g["away_team"]), []).append(g)
     for r in board or []:
         try:
             ko = dt.datetime.fromisoformat(str(r["kickoff_utc"]).replace("Z", "+00:00"))
         except (KeyError, ValueError):
             continue
-        for g in games:
+        for g in by.get((r.get("home"), r.get("away")), []):
             k = kickoff_utc(g)
-            if (g["home_team"], g["away_team"]) == (r["home"], r["away"]) and k and abs(k - ko) < dt.timedelta(days=3):
+            if k and abs(k - ko) < dt.timedelta(days=3):
                 out[g["game_id"]] = r
     return out
 
@@ -192,10 +197,15 @@ def with_finals(games: list[dict], rows: dict, now_too: bool = False) -> list[di
 
 
 def stage(g: dict, row: dict | None, now: dt.datetime | None = None) -> str:
-    """"pre" (picks are open), "in" (it has kicked off) or "post" (it is over)."""
+    """"pre" (picks are open), "in" (it has kicked off), "late" (it must be over, but nobody has told us the score),
+    "off" (postponed or called off) or "post" (it is over)."""
     if g.get("home_score") is not None or (row and row["state"] == "post"):
         return "post"
-    return "in" if (row and row["state"] == "in") or started(g, now) else "pre"
+    if row and row["state"] in ("in", "off"):
+        return row["state"]
+    if not started(g, now):
+        return "pre"
+    return "late" if started(g, (now or dt.datetime.now(dt.timezone.utc)) - OVER_BY) else "in"
 
 
 # ---- playing --------------------------------------------------------------------------------------------------------

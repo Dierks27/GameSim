@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import time
 
 import streamlit as st
 
@@ -109,26 +110,50 @@ if not doc["players"]:
 # ---- the live scoreboard ------------------------------------------------------------------------------------------
 
 
-def wanted(now: dt.datetime) -> bool:
-    """Is there anything to ask the live feed about: a game that is on, about to start, or over but not in the schedule yet?"""
-    return any(g.get("home_score") is None and (ko := kickoff_utc(g)) and ko - dt.timedelta(minutes=90) < now < ko + dt.timedelta(days=3)
-               for g in games)
+@st.cache_data(ttl=60, show_spinner=False)
+def _season_games(season: int) -> list[dict]:
+    import polars as pl
+
+    from gridsim.data import load_schedules
+    return load_schedules(common.cfg()).filter(pl.col("season") == season).to_dicts()
+
+
+def unscored(now: dt.datetime) -> list[dict]:
+    """The games of the whole season (another week may be on screen) that the live feed can tell something about: on now,
+    about to start, or over but not in the schedule yet."""
+    return [g for g in _season_games(season) if g.get("home_score") is None and (ko := kickoff_utc(g))
+            and ko - dt.timedelta(minutes=90) < now < ko + dt.timedelta(days=3)]
 
 
 def feed(now: dt.datetime) -> dict:
-    """{game_id: live row}; {} when nothing is on or the feed does not answer (the page then works without it)."""
-    if not wanted(now):
+    """{game_id: live row}; {} when nothing is on or the feed does not answer (the page then works without it). Never
+    waits long: a connection that hangs must not hold up every tap."""
+    ask = unscored(now)
+    if not ask:
         return {}
     try:
-        return pk.live_rows(games, watch.scoreboard())
+        return pk.live_rows(ask + sched, watch.scoreboard_soon())
     except watch.LiveUnavailable:
         return {}
 
 
+def picture(rows: dict, now: dt.datetime) -> dict:
+    """What the page was drawn with: how far every game is, and the score of the ones that are over."""
+    out = {}
+    for g in sched + unscored(now):
+        r = rows.get(g["game_id"])
+        x = pk.stage(g, r, now)
+        out[g["game_id"]] = (x, r["home_score"], r["away_score"]) if x == "post" and r else (x,)
+    return out
+
+
 now = dt.datetime.now(dt.timezone.utc)
+sched = games                                      # as the schedule has them; `games` also has the finals of the live feed
 rows = feed(now)
-on_now = [g for g in games if pk.stage(g, rows.get(g["game_id"]), now) == "in"]
-games = pk.with_finals(games, rows)
+drawn = picture(rows, now)
+games = pk.with_finals(sched, rows)
+at_stage = {k: [g for g in games if drawn[g["game_id"]][0] == k] for k in ("pre", "in", "late", "off", "post")}
+on_now = at_stage["in"]
 
 ids = [p["id"] for p in doc["players"]]
 label = {p["id"]: f"{p.get('icon', '')} {p['name']}" for p in doc["players"]}
@@ -180,20 +205,12 @@ try:
     ch = _chances(season, week, cfg.hash)
 except Exception:                                  # (no line and no simulation: the page still shows the score)
     ch = {}
-open_games = [g for g in games if pk.stage(g, rows.get(g["game_id"]), now) == "pre"]
+open_games = at_stage["pre"]
 try:
     pk.note_week(cfg, games, ch, now)
     doc = pk.load(cfg)
 except OSError as ex:
     st.warning(f"GridSim could not save to the data folder just now ({type(ex).__name__}); your picks may not be kept.")
-
-
-@st.cache_data(ttl=60, show_spinner=False)
-def _season_games(season: int) -> list[dict]:
-    import polars as pl
-
-    from gridsim.data import load_schedules
-    return load_schedules(common.cfg()).filter(pl.col("season") == season).to_dicts()
 
 
 tab = pk.score(doc, pk.with_finals(_season_games(season), rows), season)
@@ -202,17 +219,27 @@ mine = {gid: d.get(me_id) for gid, d in doc["picks"].items() if d.get(me_id)}
 wkey = f"{season}-{week:02d}"
 double = (doc["doubles"].get(wkey) or {}).get(me_id)
 
-# results since the last visit
+# Results since the last visit. When the page redrew itself (a game ended) nobody may be looking: what it said stays, with
+# the new ones added, and counts as told only once somebody taps something.
+by_itself = ss.pop("bg_auto", False)
+told = ss.setdefault("bg_told", {}).setdefault(me_id, [])
 fresh = pk.news(doc, me)
+fresh_ids = {r["game_id"] for r in fresh}
+if by_itself:
+    fresh = [r for r in me["results"] if r["won"] is not None and (r["game_id"] in fresh_ids or r["game_id"] in told)]
+    fresh_ids = {r["game_id"] for r in fresh}
+elif fresh:
+    pk.mark_seen(cfg, me_id, list(fresh_ids))
+ss["bg_told"][me_id] = list(fresh_ids)
 if fresh:
-    pk.mark_seen(cfg, me_id, [r["game_id"] for r in fresh])
     won = [r for r in fresh if r["won"] is True]
     got = sum(r["got"] for r in won)
     big = max(won, key=lambda r: r["got"], default=None)
     head = f"**{len(won)} of {len(fresh)} right since your last visit: +{pts(got)}.**"
     if big and (big["p"] <= pk.UPSET or big["double"]):
         head += f" {'💥 Your double on the ' if big['double'] else '😱 You called the '}{nick(big['team'])}: +{big['got']}!"
-        st.balloons()
+        if big["game_id"] not in told:
+            st.balloons()
     (st.success if won else st.info)(head + ("" if won else " Shake it off."))
 
 st.html(f'<div class="gs"><div class="bg-say">🤖 <b>GridSim:</b> {e(pk.banter(tab, me))}</div></div>')
@@ -279,12 +306,15 @@ def pick_line(g: dict, r: dict | None) -> str:
 def started_card(g: dict, r: dict | None) -> None:
     """A game that has kicked off: the score, how your pick is doing, what the others have, and the way to the field."""
     gid = g["game_id"]
-    if pk.stage(g, r) == "post":
+    x = pk.stage(g, r)
+    if x == "off":
+        left, right = e(r.get("detail") or "Postponed"), ""
+    elif x == "post":
         left, right = e(r["detail"]) if r and r.get("detail") else "Final", e(kick(g))
     elif r and r["state"] == "in":
         left, right = f'<span class="bg-live">● {e(r["detail"] or "On now")}</span>', e(r.get("down_distance") or "")
     else:
-        left, right = "Kicked off, no score yet", e(kick(g))
+        left, right = "Not started yet" if r and r["state"] == "pre" else "Kicked off, no score yet", e(kick(g))
     st.html(f'<div class="gs"><div class="bg-g"><span>{left}</span><span>{right}</span></div>{score_html(g, r)}'
             f'<p class="bg-rev">{pick_line(g, r)}</p><p class="bg-rev">{others(gid)}</p></div>')
     if r and r["state"] in ("in", "post") and st.button("Watch on the field" if r["state"] == "in" else "Watch it again", key=f"w_{gid}",
@@ -328,15 +358,17 @@ with t_pick:
         st.caption("Every game of this week has kicked off. The next week opens here once this one is finished; earlier weeks are "
                    "under *Settings → Week* on the left.")
     by_time = lambda g: (str(g.get("gameday")), str(g.get("gametime")), g["game_id"])  # noqa: E731
-    drawn = {g["game_id"]: pk.stage(g, rows.get(g["game_id"]), now) for g in games}
-    waiting = wanted(now) or any(ko and now < ko < now + dt.timedelta(hours=12) for ko in map(kickoff_utc, open_games))      # (left open until kickoff)
+    soon = any(ko and now < ko < now + dt.timedelta(hours=12) for ko in map(kickoff_utc, open_games))
+    every = 15 if on_now else 60 if soon or unscored(now) else 300 if at_stage["pre"] else None   # (left open overnight, it wakes up too)
 
-    @st.fragment(run_every=(15 if on_now else 60) if waiting else None)
+    @st.fragment(run_every=every)
     def live_board() -> None:
-        """The games that are on. Only this part refreshes; a game that starts or ends redraws the page once."""
+        """The games that are on. Only this part refreshes; a game that starts, ends or gets another final score redraws
+        the page once (and never twice within seconds, whatever the feed says)."""
         t = dt.datetime.now(dt.timezone.utc)
         fresh_rows = feed(t)
-        if {g["game_id"]: pk.stage(g, fresh_rows.get(g["game_id"]), t) for g in games} != drawn and (fresh_rows or not rows):
+        if picture(fresh_rows, t) != drawn and time.monotonic() - ss.get("bg_redrawn", -9.0) > 4:
+            ss["bg_redrawn"], ss["bg_auto"] = time.monotonic(), True
             st.rerun()
         if not on_now:
             return
@@ -376,13 +408,20 @@ with t_pick:
             ready = pk.bot_pick(pk.GRIDSIM, doc["bots"].get(gid))
             st.html(f'<div class="gs"><p class="bg-rev muted">🤖 {"GridSim has picked. Make yours to see it." if ready else "GridSim is still thinking about this one."}</p></div>')
 
-    over = [g for g in games if drawn[g["game_id"]] == "post"]
-    if open_games and (on_now or over):
+    card = lambda g: started_card(g, rows.get(g["game_id"]))  # noqa: E731
+    if open_games and len(open_games) < len(games):
         st.markdown("##### Still to come")
     grid(sorted(open_games, key=by_time), open_card)
-    if over:
+    if at_stage["late"]:
+        st.markdown("##### Waiting for the final score")
+        st.caption("Live scores are not available right now. The results come in with the next data update.")
+        grid(sorted(at_stage["late"], key=by_time), card)
+    if at_stage["off"]:
+        st.markdown("##### Postponed or called off")
+        grid(sorted(at_stage["off"], key=by_time), card)
+    if at_stage["post"]:
         st.markdown("##### Finished")
-        grid(sorted(over, key=by_time, reverse=True), lambda g: started_card(g, rows.get(g["game_id"])))
+        grid(sorted(at_stage["post"], key=by_time, reverse=True), card)
 
 # ---- the season ---------------------------------------------------------------------------------------------------
 with t_table:
@@ -398,12 +437,12 @@ with t_table:
                            "underdogs hit": f"Right picks on a team the market gave {100 * pk.UPSET:.0f}% or less."})
         st.caption(f"{tab['final']} of {tab['in_play']} games in play are finished. A game is in play when somebody at the table picked it.")
         names = {p["id"]: p["name"] for p in tab["players"]}
-        rows = [{"week": wk, "games": f"{w['final']}/{w['games']}",
+        week_rows = [{"week": wk, "games": f"{w['final']}/{w['games']}",
                  "winner": " & ".join(names[i] for i in w["winners"]) if w["winners"] else ("nobody" if w["done"] else "not over yet"),
                  **{i: w["points"][i] for i in names}} for wk, w in sorted(tab["weeks"].items(), reverse=True)]
         st.markdown("##### Week by week")
         short = {p["id"]: f"{p.get('icon', '')} {p['name']}" if len(names) < 5 else f"{p.get('icon', '')} {p['name'].split()[0][:7]}" for p in tab["players"]}
-        common.table(rows, labels=short, help=names, split=tuple(names))
+        common.table(week_rows, labels=short, help=names, split=tuple(names))
         if me["results"]:
             st.markdown(f"##### {me['name']}'s picks")
             common.table([{"week": r["week"], "pick": f"{nick(r['team'])} over {nick(r['opp'])}{' 💥' if r['double'] else ''}",

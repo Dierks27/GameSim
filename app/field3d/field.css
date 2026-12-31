@@ -14,8 +14,8 @@ body { display: flex; flex-direction: column; border-radius: 14px; }
 .tm i { width: 7px; height: 7px; border-radius: 50%; background: #ffd84d; opacity: 0; box-shadow: 0 0 0 1.5px rgba(0,0,0,.6); }
 .tm.ball i { opacity: 1; }
 .tm .to { position: absolute; left: 27px; bottom: 4px; display: flex; gap: 3px; } .tm .to:empty { display: none; }
-.tm .to u { width: 11px; height: 3px; border-radius: 2px; background: var(--i, #fff); opacity: .28; } .tm .to u.on { background: #ffd84d; opacity: 1; box-shadow: 0 0 0 1px rgba(0,0,0,.35); }
-.tm .to u.gone { animation: gone 1.1s; } @keyframes gone { 0%, 40%, 80% { background: #ffd84d; opacity: 1; } 20%, 60%, 100% { opacity: .28; } }
+.tm .to u { width: 11px; height: 3px; border-radius: 2px; background: var(--i, #fff); opacity: .28; } .tm .to u.on { background: var(--t, #ffd84d); opacity: 1; }
+.tm .to u.gone { animation: gone 1.1s; } @keyframes gone { 0%, 40%, 80% { background: var(--t, #ffd84d); opacity: 1; } 20%, 60%, 100% { opacity: .28; } }
 .tm.hit em { animation: hit .9s; }
 @keyframes hit { 0% { transform: scale(1); } 30% { transform: scale(1.9); color: #ffd84d; } 100% { transform: scale(1); } }
 .ck b { font-size: 13px; color: #c3c2b7; } .ck span { font-weight: 700; font-size: 15px; }

@@ -396,6 +396,9 @@ def test_only_this_very_game_gets_the_live_score():
     assert list(rows) == [a["game_id"]] and rows[a["game_id"]]["home_score"] == 10
     assert pk.live_rows([a], None) == {}
     assert [pk.stage(a, rows[a["game_id"]], now), pk.stage(a, None, now), pk.stage(b, None, now), pk.stage(a, row(a, "post"), now)] == ["in", "in", "pre", "post"]
+    old = game("SF", "KC", -5, now=now)
+    assert [pk.stage(old, None, now), pk.stage(old, row(old), now), pk.stage(a, row(a, "off"), now), pk.stage(b, row(b, "off"), now)] == ["late", "in", "off", "off"]
+    assert pk.with_finals([a], {a["game_id"]: row(a, "off")}, now_too=True)[0]["home_score"] is None
     assert pk.with_finals([a], rows)[0]["home_score"] is None and pk.with_finals([a], rows, now_too=True)[0]["home_score"] == 10
     done = pk.with_finals([a, {**a, "home_score": 3, "away_score": 0}], {a["game_id"]: row(a, "post", 20, 17)})
     assert [g["home_score"] for g in done] == [20, 3]                            # what the schedule says is never touched
@@ -429,6 +432,56 @@ def test_the_live_scoreboard_on_the_picks_page(page, cfg, monkeypatch):
     monkeypatch.setattr(watch, "scoreboard", down)
     at.run()
     assert not at.exception and "Kicked off, no score yet" in _said(at)
+
+
+def test_a_result_stays_until_somebody_has_seen_it(page, cfg, monkeypatch):
+    from gridsim import watch
+    me = pk.add_player(cfg, "Jeff")["id"]
+    other = game("LA", "SEA", -3, now=dt.datetime.now(UTC))
+    page.gs.append(other)
+    early = dt.datetime.now(UTC) - dt.timedelta(hours=8)
+    pk.pick(cfg, me, page.gs[3], "KC", ch(.5, .4), early)
+    pk.pick(cfg, me, other, "SEA", ch(.5, .4), early)
+    board = [row(page.gs[3]), row(other)]
+    monkeypatch.setattr(watch, "scoreboard", lambda *a, **k: board)
+    page.run()
+    seen = lambda: pk.load(cfg)["seen"].get(me, [])  # noqa: E731
+    board[0] = row(page.gs[3], "post", home=20, away=3)
+    page.session_state["bg_auto"] = True                       # the page redraws itself, nobody is there
+    assert "1 of 1 right since your last visit: +20 pts." in _said(page.run()) and not seen()
+    board[1] = row(other, "post", home=20, away=3)
+    page.session_state["bg_auto"] = True
+    assert "2 of 2 right since your last visit: +40 pts." in _said(page.run()) and not seen()
+    assert "2 of 2 right" in _said(page.run()) and len(seen()) == 2        # somebody tapped something
+    assert "since your last visit" not in _said(page.run())
+
+
+def test_another_week_on_screen_keeps_the_points_of_today(page, cfg, monkeypatch):
+    import polars as pl
+
+    from gridsim import api, data, watch
+    me = pk.add_player(cfg, "Jeff")["id"]
+    g = page.gs[3]
+    pk.pick(cfg, me, g, "KC", ch(.5, .4), dt.datetime.now(UTC) - dt.timedelta(hours=8))
+    monkeypatch.setattr(watch, "scoreboard", lambda *a, **k: [row(g, "post", home=20, away=3)])
+    ahead = [game("NE", "MIA", 24 * 6, week=17, now=dt.datetime.now(UTC))]
+    everything = page.gs + ahead
+    monkeypatch.setattr(data, "load_schedules", lambda *a, **k: pl.DataFrame(everything, infer_schema_length=None))
+    monkeypatch.setattr(api, "week_slate", lambda c, s=None, w=None: (2026, 17, ahead))
+    assert '<div class="pt">20 <small>' in _said(page.run())
+
+
+def test_postponed_and_long_over_games_have_their_own_place(page, cfg, monkeypatch):
+    from gridsim import watch
+    me = pk.add_player(cfg, "Jeff")["id"]
+    g = page.gs[3]
+    pk.pick(cfg, me, g, "KC", ch(.5, .4), dt.datetime.now(UTC) - dt.timedelta(hours=8))
+    late = game("LA", "SEA", -12, now=dt.datetime.now(UTC))
+    page.gs.append(late)
+    monkeypatch.setattr(watch, "scoreboard", lambda *a, **k: [row(g, "off", detail="Postponed")])
+    said = _said(page.run())
+    assert not page.exception and "On now" not in said and "Postponed or called off" in said and "Waiting for the final score" in said
+    assert "A tie: no points" not in said and "since your last visit" not in said and not pk.load(cfg)["seen"].get(me)
 
 
 def test_the_page_shows_results_and_refuses_a_broken_file(page, cfg):
