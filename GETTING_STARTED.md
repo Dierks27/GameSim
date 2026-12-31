@@ -214,7 +214,8 @@ often you were right. **Instant replay** shows the last play again in slow motio
 day, sunset, night, rain or snow (Auto follows the kickoff time). 🎙 turns on an announcer who reads the plays with your
 computer's own voice, 🔇 turns the crowd on, ⛶ fills the screen.
 
-The players named in a play wear their real jersey numbers. The others wear numbers from the same team's roster that fit
+The three small lights under each team are its **timeouts left**; one goes out when a timeout is taken, and they come back at
+halftime. The players named in a play wear their real jersey numbers. The others wear numbers from the same team's roster that fit
 the position, not necessarily those of whoever was really on the field.
 
 Where the ball was snapped, caught and stopped is real. How the players run around it is acted out by GridSim, because
@@ -227,7 +228,13 @@ Pick the winners before kickoff and see if you can beat GridSim and the betting 
 a badge, and tap the team you think wins. A long shot is worth more: an 80% favorite 12 points, a coin flip 20, a 20%
 long shot 50. A wrong pick costs nothing. Once a week press **💥 Double it** on your best pick and it counts twice. You
 can change your mind until the game kicks off. GridSim's pick stays hidden until you have made yours. Under **Players**
-you add family and friends (or rename and remove them); everybody taps their own name before picking. Results, streaks and trophies fill in by themselves once GridSim has the final
+you add family and friends (or rename and remove them); everybody taps their own name before picking.
+
+**The live scoreboard** is on the same page. The games that are on right now stand at the top, with the score, the quarter and
+the clock, who has the ball (🏈), the timeouts left (yellow lights) and whether your pick is ahead. They refresh by themselves,
+so you can leave the page open. **Watch on the field** opens that game on the 3D field. When a game ends, its points count
+right away. No internet, no live scores: the rest of the page still works, and results come in with the next data update.
+ Results, streaks and trophies fill in by themselves once GridSim has the final
 scores.
 
 ### This Week
@@ -539,7 +546,7 @@ Gaps never reach your phone: the phone alerts are GridSim's own signals only.
   **Extract All…** → type exactly the same place as the first time (**`C:\GridSim`** — not the GameSim-… folder
   inside it) → **Extract** → choose **Replace the files in the destination**. Then double-click **Setup GridSim** once.
 
-**Which version do I have?** Look at the bottom of the left-hand menu in GridSim: *GridSim version 2026.12.27.2 · …*
+**Which version do I have?** Look at the bottom of the left-hand menu in GridSim: *GridSim version 2026.12.31 · …*
 The version is the date the update was released, so after an update it shows a newer date. The same line is the
 first thing in the black Start GridSim window.
 

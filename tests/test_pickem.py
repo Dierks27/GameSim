@@ -321,6 +321,9 @@ def page(cfg, monkeypatch):
     probs = {g["game_id"]: ch(.75, .4) for g in gs[:2]} | {gs[2]["game_id"]: ch(None, None), gs[3]["game_id"]: ch(.5, .5)}
     monkeypatch.setattr(api, "week_slate", lambda c, s=None, w=None: (2026, 16, gs))
     monkeypatch.setattr(pk, "chances", lambda *a: probs)
+    from gridsim import watch
+    monkeypatch.setattr(watch, "_http_get", lambda *a, **k: pytest.fail("a test used the network"))
+    monkeypatch.setattr(watch, "scoreboard", lambda *a, **k: [])
     from gridsim import data
     import polars as pl
     monkeypatch.setattr(data, "load_schedules", lambda *a, **k: pl.DataFrame(gs, infer_schema_length=None))
@@ -351,7 +354,7 @@ def test_the_page_from_joining_to_a_doubled_pick(page, cfg):
     _press(at, "Let's play")
     said = _said(at)
     assert "GridSim has picked. Make yours to see it." in said and "Texans 60%" not in said         # no peeking
-    assert "No line for" in said and "picks are closed" in said
+    assert "No line for" in said and "Kicked off, no score yet" in said
     _press(at, "**Texans**")
     doc = pk.load(cfg)
     me = doc["players"][0]["id"]
@@ -376,6 +379,56 @@ def test_a_family_can_join_and_a_new_window_asks_who_you_are(page, cfg):
     at.query_params.clear()
     at.run()
     assert not at.exception and "Tap your name" in _said(at) and not any("Texans" in b.label for b in at.button)
+
+
+def row(g, state="in", home=0, away=0, **kw):
+    from gridsim.live import kickoff_utc
+    return {"espn_id": g["game_id"][-7:], "home": g["home_team"], "away": g["away_team"], "state": state, "detail": "Q3 4:12" if state == "in" else "Final",
+            "home_score": home, "away_score": away, "kickoff_utc": kickoff_utc(g).isoformat(), "down_distance": "2nd & 7 at KC 35", "possession": g["home_team"],
+            "timeouts": [2, 3], **kw}
+
+
+def test_only_this_very_game_gets_the_live_score():
+    now = dt.datetime.now(UTC)
+    a, b = game("SF", "KC", -2, now=now), game("HOU", "PHI", 24 * 9, now=now)
+    old = row({**b, **{k: game("HOU", "PHI", -2, now=now)[k] for k in ("gameday", "gametime")}})      # the same two teams, nine days earlier
+    rows = pk.live_rows([a, b], [row(a, home=10, away=7), old, {"home": "KC"}, {**row(a), "kickoff_utc": None}])
+    assert list(rows) == [a["game_id"]] and rows[a["game_id"]]["home_score"] == 10
+    assert pk.live_rows([a], None) == {}
+    assert [pk.stage(a, rows[a["game_id"]], now), pk.stage(a, None, now), pk.stage(b, None, now), pk.stage(a, row(a, "post"), now)] == ["in", "in", "pre", "post"]
+    assert pk.with_finals([a], rows)[0]["home_score"] is None and pk.with_finals([a], rows, now_too=True)[0]["home_score"] == 10
+    done = pk.with_finals([a, {**a, "home_score": 3, "away_score": 0}], {a["game_id"]: row(a, "post", 20, 17)})
+    assert [g["home_score"] for g in done] == [20, 3]                            # what the schedule says is never touched
+
+
+def test_the_live_scoreboard_on_the_picks_page(page, cfg, monkeypatch):
+    from gridsim import watch
+    me = pk.add_player(cfg, "Jeff")["id"]
+    g = page.gs[3]                                                               # SF at KC, kicked off four hours ago
+    pk.pick(cfg, me, g, "SF", ch(.75, .4), dt.datetime.now(UTC) - dt.timedelta(hours=5))
+    board = [row(g, home=10, away=17)]
+    asked = []
+    monkeypatch.setattr(watch, "scoreboard", lambda *a, **k: asked.append(1) or board)
+    at = page.run()
+    assert not at.exception, [x.value for x in at.exception]
+    said = _said(at)
+    assert "On now: 1 game" in said and "Q3 4:12" in said and "2nd &amp; 7 at KC 35" in said and "Ahead:" in said and "2 timeouts left" in said
+    assert "If they all ended right now: 🏈 Jeff +40" in said and len(asked) <= 3        # (and it does not go round in circles)
+    assert any(b.label == "Watch on the field" for b in at.button)
+    board[0] = row(g, home=20, away=17)
+    assert "Behind:" in _said(at.run())
+    # it is over: the points count at once, the news is told once, and the card moves to the finished ones
+    board[0] = row(g, "post", home=20, away=23)
+    said = _said(at.run())
+    assert not at.exception and "On now" not in said and "Finished" in said and "+40" in said
+    assert "1 of 1 right since your last visit: +40 pts." in said
+    assert "since your last visit" not in _said(at.run())
+    # the feed goes away: the page still works
+    def down(*a, **k):
+        raise watch.LiveUnavailable("no answer")
+    monkeypatch.setattr(watch, "scoreboard", down)
+    at.run()
+    assert not at.exception and "Kicked off, no score yet" in _said(at)
 
 
 def test_the_page_shows_results_and_refuses_a_broken_file(page, cfg):

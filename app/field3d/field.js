@@ -88,8 +88,8 @@
     var sticks = [0, 1, 2].map(i => { const g = new T.Group(), q = new T.Mesh(new T.CylinderGeometry(.05, .05, 2.4, 6), or), h = new T.Mesh(i ? new T.CylinderGeometry(.24, .24, .06, 14) : new T.BoxGeometry(.5, .62, .06), i ? or : new T.MeshLambertMaterial({ color: 0x15161a })); q.position.y = 1.2; h.position.y = 2.45; if (i) h.rotation.x = Math.PI / 2; g.add(q, h); g.visible = false; scene.add(g); return g; }); }
   let screenKey = "";
   function showScreen(l1, l2, color) {
-    const t = S.tape; if (!t) return; const [h, a] = S.shown, k = [t.key, h, a, l1, l2].join("|"); if (k === screenKey) return; screenKey = k; const [g, tx, w, H2] = screen; g.fillStyle = "#05070d"; g.fillRect(0, 0, w, H2);
-    [[t.away, a, 0], [t.home, h, w / 2]].forEach(([q, v, x]) => { g.fillStyle = q.color; g.fillRect(x, 0, w / 2, 300); text(g, q.abbr, x + 135, 150, 118, q.ink, 0, "900"); text(g, String(v), x + 390, 158, 190, q.ink, 0, "900"); });
+    const t = S.tape; if (!t) return; const [h, a] = S.shown, k = [t.key, h, a, l1, l2, S.lit].join("|"), to = JSON.parse(S.lit || "null"); if (k === screenKey) return; screenKey = k; const [g, tx, w, H2] = screen; g.fillStyle = "#05070d"; g.fillRect(0, 0, w, H2);
+    [[t.away, a, 0], [t.home, h, w / 2]].forEach(([q, v, x]) => { g.fillStyle = q.color; g.fillRect(x, 0, w / 2, 300); text(g, q.abbr, x + 135, 150, 118, q.ink, 0, "900"); text(g, String(v), x + 390, 158, 190, q.ink, 0, "900"); if (to) for (let i = 0; i < 3; i++) { g.globalAlpha = i < to[x ? 0 : 1] ? 1 : .22; g.fillStyle = q.ink === "#FFFFFF" ? "#ffd84d" : q.ink; g.fillRect(x + 48 + i * 62, 238, 50, 16); g.globalAlpha = 1; } });
     if (color) { g.fillStyle = color; g.fillRect(0, 300, w, 212); } const fit = (q, y, max) => { let z = max; g.font = `900 ${z}px "Arial Black", "Segoe UI", sans-serif`; while (z > 24 && g.measureText(q).width > w * .94) { z -= 4; g.font = `900 ${z}px "Arial Black", "Segoe UI", sans-serif`; } text(g, q, w / 2, y, z, "#fff", 0, "900"); };
     fit(l1 || "", l2 ? 372 : 406, 104); if (l2) fit(l2, 460, 60); tx.needsUpdate = true;
   }
@@ -328,7 +328,7 @@
     if (fresh) {
       if (turf.material.map) turf.material.map.dispose(); turf.material.map = paintField(tp); turf.material.needsUpdate = true; paintCrowd(tp); dress(tp); setSky(SKIES[S.sky]);
       $("bA").style.setProperty("--i", tp.away.ink); $("bH").style.setProperty("--i", tp.home.ink); $("bA").style.setProperty("--c", tp.away.color); $("bH").style.setProperty("--c", tp.home.color); $("bA").querySelector("b").textContent = tp.away.abbr; $("bH").querySelector("b").textContent = tp.home.abbr;
-      Object.assign(S, { key: tp.key, n: -1, far: -1, sc: null, hits: 0, tries: 0, streak: 0, asked: null, wait: false, playing: true, replay: null, men: { h: {}, a: {} }, swap: 0, flagRun: null, joy: null, waveT: 0, shake: 0 }); $("cap").innerHTML = "";
+      Object.assign(S, { key: tp.key, lit: null, n: -1, far: -1, sc: null, hits: 0, tries: 0, streak: 0, asked: null, wait: false, playing: true, replay: null, men: { h: {}, a: {} }, swap: 0, flagRun: null, joy: null, waveT: 0, shake: 0 }); $("cap").innerHTML = "";
     }
     const before = S.list, was = fresh ? null : before[S.n]; S.list = Plays.scenes(tp.plays || [], { h: tp.home.abbr, a: tp.away.abbr }, tp.numbers);
     if (was) {                                                         // the feed may have added, changed or taken back plays: find our place again
@@ -349,7 +349,14 @@
   function keep() { if (!S.tape || S.tape.live || S.n < 0) return; try { const p = places(); delete p[S.key]; p[S.key] = [S.n, S.far]; for (const k of Object.keys(p).slice(0, -8)) delete p[k]; sessionStorage.setItem("gs_places", JSON.stringify(p)); } catch { /* private window */ } }
   function recall() { const p = places()[S.key]; if (!p || p[0] >= S.list.length - 1) return 0; S.far = Math.min(p[1], S.list.length - 1); return p[0]; }
   function badge() { const tp = S.tape, b = $("badge"); if (S.replay) { b.textContent = "INSTANT REPLAY"; b.className = "slow"; return; } b.textContent = tp.live ? "● LIVE" : tp.mode === "sim" ? "SIMULATED GAME" : tp.mode === "live" ? (tp.final ? "FINAL" : "COMING UP") : "REPLAY"; b.className = tp.live ? "live" : ""; }
-  function stage() { plates.forEach(q => q.f = null); $("head").style.left = "0"; const d = S.tape; for (const [k, s] of [["h", -1], ["a", 1]]) squad[k].forEach((f, i) => { f.last = null; f.want = [BIG, SOLID, LEAN, EDGE, PLAIN][i % 5]; poseFigure(f, { x: s * (4 + (i % 4) * 2.2), z: (i - 5) * 3, yaw: -s * H, pose: null, snap: true }, 0, .016); setNo(f, (i * 23 + 7) % 90 + 1); }); crew.forEach((f, i) => { f.last = null; poseFigure(f, { x: 0, z: (i - 3) * 2.4, yaw: 0, pose: null, snap: true }, 0, .016); }); ball.position.set(0, .15, 0); for (const k of ["bQ", "bC", "bD"]) $(k).textContent = ""; for (const k of ["bH", "bA"]) $(k).classList.remove("ball"); sticks.forEach(q => q.visible = false); trail.visible = false; los.visible = first.visible = ring.visible = tag.visible = false; board(0, 0, d); showScreen(d.live || d.final ? "" : "KICKOFF SOON", ""); }
+  // timeouts left, as three lights under each team: those of the play that is on (null: not known, no lights)
+  function lights(to) {
+    const k = JSON.stringify(to || null); if (S.lit === k) return; S.lit = k;
+    for (const [id, i] of [["bH", 0], ["bA", 1]]) { const el = $(id).querySelector(".to"), n = to ? to[i] : null, was = el.children.length === 3 && el.dataset.n !== "" ? +el.dataset.n : null; el.dataset.n = n == null ? "" : n; if (n == null) { el.replaceChildren(); el.title = ""; continue; }
+      if (el.children.length !== 3) el.replaceChildren(...[0, 1, 2].map(() => document.createElement("u"))); [...el.children].forEach((u, j) => { u.className = j < n ? "on" : was != null && j < was ? "gone" : ""; }); el.title = `${n} timeout${n === 1 ? "" : "s"} left`; el.setAttribute("aria-label", el.title); }
+    screenKey = "";
+  }
+  function stage() { plates.forEach(q => q.f = null); $("head").style.left = "0"; const d = S.tape; for (const [k, s] of [["h", -1], ["a", 1]]) squad[k].forEach((f, i) => { f.last = null; f.want = [BIG, SOLID, LEAN, EDGE, PLAIN][i % 5]; poseFigure(f, { x: s * (4 + (i % 4) * 2.2), z: (i - 5) * 3, yaw: -s * H, pose: null, snap: true }, 0, .016); setNo(f, (i * 23 + 7) % 90 + 1); }); crew.forEach((f, i) => { f.last = null; poseFigure(f, { x: 0, z: (i - 3) * 2.4, yaw: 0, pose: null, snap: true }, 0, .016); }); ball.position.set(0, .15, 0); for (const k of ["bQ", "bC", "bD"]) $(k).textContent = ""; for (const k of ["bH", "bA"]) $(k).classList.remove("ball"); sticks.forEach(q => q.visible = false); trail.visible = false; los.visible = first.visible = ring.visible = tag.visible = false; board(0, 0, d); lights(null); showScreen(d.live || d.final ? "" : "KICKOFF SOON", ""); }
   function board(h, a) {
     for (const [id, v, k] of [["bH", h, 0], ["bA", a, 1]]) { const el = $(id), em = el.querySelector("em"); if (S.shown[k] !== v) { em.textContent = v; if (v > S.shown[k]) { el.classList.remove("hit"); void el.offsetWidth; el.classList.add("hit"); } S.shown[k] = v; } }
   }
@@ -366,7 +373,7 @@
     $("cap").innerHTML = ""; los.visible = !!(p.x0 != null && p.off); los.position.x = p.x0 - 50; first.visible = !!(p.down && p.togo && !goalTo); if (first.visible) first.position.x = p.x0 - 50 + (p.off === "h" ? 1 : -1) * p.togo;
     sticks.forEach((q, i) => { q.visible = i ? first.visible : los.visible && !!p.down; q.position.set(i === 2 ? first.position.x : i ? first.position.x - (p.off === "h" ? 1 : -1) * 10 : p.x0 - 50, 0, -27.7); });
     showScreen($("bD").textContent || (p.kind === "timeout" ? "TIMEOUT" : Q(p.q) ? Q(p.q) + (p.q < 5 ? " QUARTER" : "") : ""), p.clock || ""); if (["timeout", "period"].includes(p.kind) && !S.replay) S.waveT = 4.4;
-    S.drawn = -1; spoil(); keep(); head(); buttons();
+    { const last = n ? S.list[n - 1].play : null, half = q => q <= 2 ? 1 : q <= 4 ? 2 : 3; lights(last && half(last.q) === half(p.q) ? last.to : p.to); } S.drawn = -1; spoil(); keep(); head(); buttons();
   }
   // the announcer: the computer's own voice reads the plays, with names the way people say them
   const hush = () => { if (window.speechSynthesis) speechSynthesis.cancel(); }, talking = () => S.voice && window.speechSynthesis && speechSynthesis.speaking;
@@ -439,7 +446,7 @@
       if (S.asked) S.askedAt = S.n; $("fade").classList.toggle("hold", asking && sc.cut && p.down === 4);
       S.t += dt; const t = Math.min(S.t, sc.dur);
       while (S.fired < sc.events.length && sc.events.sort((x, y) => x.t - y.t)[S.fired].t <= t) event(sc.events[S.fired++]);
-      if (!S.said && t > (p.off && p.x0 != null && sc.events.length ? Math.max(sc.snap, sc.over - 1.1) : .15)) { S.said = true; spoil(); board(e.hs, e.as); { const j = judge(p) || ""; say(j + (p.text || "")); if (!S.replay && p.text && !(p.td && sc.events.some(q => q.e === "td"))) speak(p.text, !p.off || e.try); } if (p.kind === "period" || p.kind === "end") big(p.kind === "end" ? "FINAL" : p.text && p.text.length < 26 ? p.text.toUpperCase() : "END OF THE QUARTER", `${S.tape.away.name} ${e.as}, ${S.tape.home.name} ${e.hs}`); }
+      if (!S.said && t > (p.off && p.x0 != null && sc.events.length ? Math.max(sc.snap, sc.over - 1.1) : .15)) { S.said = true; lights(p.to); spoil(); board(e.hs, e.as); { const j = judge(p) || ""; say(j + (p.text || "")); if (!S.replay && p.text && !(p.td && sc.events.some(q => q.e === "td"))) speak(p.text, !p.off || e.try); } if (p.kind === "period" || p.kind === "end") big(p.kind === "end" ? "FINAL" : p.text && p.text.length < 26 ? p.text.toUpperCase() : "END OF THE QUARTER", `${S.tape.away.name} ${e.as}, ${S.tape.home.name} ${e.hs}`); }
       if (S.swap && t >= S.swap) { S.swap = 0; settleIn(sc); }
       b = Plays.ballAt(sc, t); const swap = sc.switchAt && t >= sc.switchAt;
       const hit = sc.events.find(q => q.e === "tackle"), show = (f, a) => { const q = a.at(t), e = a.poseNow(t); poseFigure(f, { x: q.x, z: q.z, yaw: q.yaw, pose: e && e.p ? e : null, carrying: b.held === a, stiff: hit && b.held === a && a !== sc.passer && t > hit.t - .55 && t < hit.t, snap: f.fresh }, t, dt); f.fresh = false; };

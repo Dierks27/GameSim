@@ -160,6 +160,44 @@ def started(game: dict, now: dt.datetime | None = None) -> bool:
     return ko is not None and ko <= (now or dt.datetime.now(dt.timezone.utc))
 
 
+# ---- games that are on (gridsim.watch.scoreboard) -------------------------------------------------------------------
+
+def live_rows(games: list[dict], board: list[dict] | None) -> dict:
+    """{game_id: the live scoreboard's row of that very game}. Two teams can meet twice in a season, so the kickoff has
+    to fit as well."""
+    from .live import kickoff_utc
+    out = {}
+    for r in board or []:
+        try:
+            ko = dt.datetime.fromisoformat(str(r["kickoff_utc"]).replace("Z", "+00:00"))
+        except (KeyError, ValueError):
+            continue
+        for g in games:
+            k = kickoff_utc(g)
+            if (g["home_team"], g["away_team"]) == (r["home"], r["away"]) and k and abs(k - ko) < dt.timedelta(days=3):
+                out[g["game_id"]] = r
+    return out
+
+
+def with_finals(games: list[dict], rows: dict, now_too: bool = False) -> list[dict]:
+    """The games with the final scores the live scoreboard already knows (the schedule gets them hours later). A score
+    the schedule has is never touched. now_too: also the scores of games still going on, as if they ended now."""
+    out = []
+    for g in games:
+        r = rows.get(g["game_id"])
+        if r and g.get("home_score") is None and (r["state"] == "post" or (now_too and r["state"] == "in")):
+            g = {**g, "home_score": int(r["home_score"]), "away_score": int(r["away_score"])}
+        out.append(g)
+    return out
+
+
+def stage(g: dict, row: dict | None, now: dt.datetime | None = None) -> str:
+    """"pre" (picks are open), "in" (it has kicked off) or "post" (it is over)."""
+    if g.get("home_score") is not None or (row and row["state"] == "post"):
+        return "post"
+    return "in" if (row and row["state"] == "in") or started(g, now) else "pre"
+
+
 # ---- playing --------------------------------------------------------------------------------------------------------
 
 def _free_name(doc: dict, name: str, but: str | None = None) -> str:

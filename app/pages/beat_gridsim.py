@@ -9,6 +9,7 @@ import common
 
 common.via_app(common.PICKEM_PAGE)
 from gridsim import pickem as pk
+from gridsim import watch
 from gridsim.live import kickoff_utc
 
 hr = common.hr
@@ -42,6 +43,12 @@ st.html(f"""<style>
 .gs .bg-tr {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }}
 .gs .bg-t {{ background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 10px 14px; }}
 .gs .bg-t .ic {{ font-size: 28px; }} .gs .bg-t.off {{ opacity: .55; filter: grayscale(1); }}
+.gs .bg-sc {{ display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 3px 9px; align-items: center; margin: 2px 0 6px; }}
+.gs .bg-sc i {{ width: 9px; height: 26px; border-radius: 3px; }}
+.gs .bg-sc b {{ font-size: 17px; overflow-wrap: anywhere; }} .gs .bg-sc em {{ font: 750 25px/1.15 inherit; font-style: normal; font-weight: 750; font-size: 25px; font-variant-numeric: tabular-nums; text-align: right; min-width: 1.4em; }}
+.gs .bg-sc .lose {{ opacity: .55; }}
+.gs .bg-to {{ display: inline-flex; gap: 3px; }} .gs .bg-to u {{ width: 11px; height: 4px; border-radius: 2px; background: var(--muted); opacity: .3; }} .gs .bg-to u.on {{ background: #ffd84d; opacity: 1; }}
+.gs .bg-live {{ color: #ff6b6b; font-weight: 700; }}
 [class*="st-key-pk_"] button {{ min-height: 62px; border-radius: 12px; }}
 [class*="st-key-pk_"] button p {{ font-size: 15px; line-height: 1.25; }}
 {"".join(f'[class*="st-key-pk_"][class*="_t{t}"] button {{ border-left: 9px solid {c}; }} [class*="st-key-pk_"][class*="_t{t}_on"] button {{ background: {c}; border-color: {c}; color: #fff; }}' for t, (_, _, c, _) in common.TEAM_LOOK.items())}
@@ -99,6 +106,30 @@ if not doc["players"]:
         st.markdown(RULES)
     st.stop()
 
+# ---- the live scoreboard ------------------------------------------------------------------------------------------
+
+
+def wanted(now: dt.datetime) -> bool:
+    """Is there anything to ask the live feed about: a game that is on, about to start, or over but not in the schedule yet?"""
+    return any(g.get("home_score") is None and (ko := kickoff_utc(g)) and ko - dt.timedelta(minutes=90) < now < ko + dt.timedelta(days=3)
+               for g in games)
+
+
+def feed(now: dt.datetime) -> dict:
+    """{game_id: live row}; {} when nothing is on or the feed does not answer (the page then works without it)."""
+    if not wanted(now):
+        return {}
+    try:
+        return pk.live_rows(games, watch.scoreboard())
+    except watch.LiveUnavailable:
+        return {}
+
+
+now = dt.datetime.now(dt.timezone.utc)
+rows = feed(now)
+on_now = [g for g in games if pk.stage(g, rows.get(g["game_id"]), now) == "in"]
+games = pk.with_finals(games, rows)
+
 ids = [p["id"] for p in doc["players"]]
 label = {p["id"]: f"{p.get('icon', '')} {p['name']}" for p in doc["players"]}
 want = ss.pop("bg_new", None) or (ss.get("p_bg_me") if ss.get("p_bg_me") in ids else st.query_params.get("player"))
@@ -145,12 +176,11 @@ def _chances(season: int, week: int, stamp: str) -> dict:
     return pk.chances(common.cfg(), season, week, common.slate(season, week)[2])
 
 
-now = dt.datetime.now(dt.timezone.utc)
 try:
     ch = _chances(season, week, cfg.hash)
 except Exception:                                  # (no line and no simulation: the page still shows the score)
     ch = {}
-open_games = [g for g in games if not pk.started(g, now)]
+open_games = [g for g in games if pk.stage(g, rows.get(g["game_id"]), now) == "pre"]
 try:
     pk.note_week(cfg, games, ch, now)
     doc = pk.load(cfg)
@@ -166,7 +196,7 @@ def _season_games(season: int) -> list[dict]:
     return load_schedules(common.cfg()).filter(pl.col("season") == season).to_dicts()
 
 
-tab = pk.score(doc, _season_games(season), season)
+tab = pk.score(doc, pk.with_finals(_season_games(season), rows), season)
 me = next(p for p in tab["players"] if p["id"] == me_id)
 mine = {gid: d.get(me_id) for gid, d in doc["picks"].items() if d.get(me_id)}
 wkey = f"{season}-{week:02d}"
@@ -210,20 +240,64 @@ def do(fn, *a) -> None:
         ss["bg_err"] = str(err) if isinstance(err, ValueError) else f"Could not save that ({type(err).__name__}). Try again."
 
 
-def result_line(g: dict, p: dict | None, dbl: bool) -> str:
-    """After kickoff: the score, the pick, and what the others had."""
-    fin = g.get("home_score") is not None
-    out = (f'Final: {e(g["away_team"])} {g["away_score"]}, {e(g["home_team"])} {g["home_score"]}' if fin
-           else "Kicked off: picks are closed, waiting for the final score")
-    r = next((r for r in me["results"] if r["game_id"] == g["game_id"]), None)
-    if r is None:
-        return out + '<br><span class="muted">You did not pick this one.</span>'
-    if r["won"] is None:
-        return out + f'<br>Your pick: <b>{e(nick(r["team"]))}</b> for {pts(r["points"])}{" 💥" if dbl else ""}'
-    if r["won"] == "tie":
-        return out + "<br>A tie: no points for anybody."
-    return out + (f'<br><span class="bg-ok">✔ {e(nick(r["team"]))}: +{r["got"]}{" 💥" if dbl else ""}</span>' if r["won"]
-                  else f'<br><span class="bg-no">✘ {e(nick(r["team"]))}</span>')
+def score_html(g: dict, r: dict | None) -> str:
+    """The two teams with their score, who has the ball, and the timeouts left while the game is on."""
+    H, A = g["home_team"], g["away_team"]
+    live = bool(r and r["state"] == "in")
+    hs, as_ = (r["home_score"], r["away_score"]) if live else (g.get("home_score"), g.get("away_score"))
+    if hs is None:
+        return f'<div class="gc-teams">{e(nick(A))} @ {e(nick(H))}</div>'
+    left, out = (r.get("timeouts") or [None, None]) if live else [None, None], ""
+    for t, n, other, to in ((A, as_, hs, left[1]), (H, hs, as_, left[0])):
+        lose = ' class="lose"' if n < other and not live else ""
+        lights = "" if to is None else (f'<span class="bg-to" title="{to} timeouts left">' + "".join(f'<u{" class=on" if i < to else ""}></u>' for i in range(3)) + "</span>")
+        ball = " 🏈" if live and r.get("possession") == t else ""
+        out += (f'<i style="background:{common.TEAM_LOOK.get(t, (t, "", "#3A5A8C", ""))[2]}"></i><b{lose}>{e(nick(t))}{ball}</b>'
+                f"<span>{lights}</span><em{lose}>{n}</em>")
+    return f'<div class="bg-sc">{out}</div>'
+
+
+def pick_line(g: dict, r: dict | None) -> str:
+    """How your pick is doing, or how it ended."""
+    x = next((x for x in me["results"] if x["game_id"] == g["game_id"]), None)
+    if x is None:
+        return '<span class="muted">You did not pick this one.</span>'
+    boom = " 💥" if x["double"] else ""
+    if x["won"] is None:
+        what = f'<b>{e(nick(x["team"]))}</b> for {pts(x["points"])}{boom}'
+        if not r or r["state"] != "in":
+            return f"Your pick: {what}"
+        d = (r["home_score"] - r["away_score"]) * (1 if x["team"] == g["home_team"] else -1)
+        return (f'<span class="bg-ok">▲ Ahead:</span> {what}' if d > 0 else f'<span class="bg-no">▼ Behind:</span> {what}' if d < 0
+                else f"Tied: {what}")
+    if x["won"] == "tie":
+        return "A tie: no points for anybody."
+    return (f'<span class="bg-ok">✔ {e(nick(x["team"]))}: +{x["got"]}{boom}</span>' if x["won"]
+            else f'<span class="bg-no">✘ {e(nick(x["team"]))}</span>')
+
+
+def started_card(g: dict, r: dict | None) -> None:
+    """A game that has kicked off: the score, how your pick is doing, what the others have, and the way to the field."""
+    gid = g["game_id"]
+    if pk.stage(g, r) == "post":
+        left, right = e(r["detail"]) if r and r.get("detail") else "Final", e(kick(g))
+    elif r and r["state"] == "in":
+        left, right = f'<span class="bg-live">● {e(r["detail"] or "On now")}</span>', e(r.get("down_distance") or "")
+    else:
+        left, right = "Kicked off, no score yet", e(kick(g))
+    st.html(f'<div class="gs"><div class="bg-g"><span>{left}</span><span>{right}</span></div>{score_html(g, r)}'
+            f'<p class="bg-rev">{pick_line(g, r)}</p><p class="bg-rev">{others(gid)}</p></div>')
+    if r and r["state"] in ("in", "post") and st.button("Watch on the field" if r["state"] == "in" else "Watch it again", key=f"w_{gid}",
+                                                        icon=":material/stadium:", width="stretch"):
+        ss["p_w_mode"], ss["p_w_live"] = "Live games", r["espn_id"]
+        st.switch_page(common.WATCH_PAGE)
+
+
+def grid(which: list[dict], draw) -> None:
+    for i in range(0, len(which), 2):
+        for col, g in zip(st.columns(2), which[i:i + 2]):
+            with col, st.container(border=True):
+                draw(g)
 
 
 def others(gid: str) -> str:
@@ -253,39 +327,62 @@ with t_pick:
     else:
         st.caption("Every game of this week has kicked off. The next week opens here once this one is finished; earlier weeks are "
                    "under *Settings → Week* on the left.")
-    order = sorted(games, key=lambda g: (pk.started(g, now), str(g.get("gameday")), str(g.get("gametime"))))
-    for i in range(0, len(order), 2):
-        for col, g in zip(st.columns(2), order[i:i + 2]):
-            gid, H, A = g["game_id"], g["home_team"], g["away_team"]
-            cur, c = mine.get(gid), ch.get(gid) or {}
-            with col, st.container(border=True):
-                place = "neutral site" if g.get("location") == "Neutral" else f"at {common.TEAM_LOOK.get(H, (H, H))[1]}"
-                st.html(f'<div class="gs"><div class="bg-g"><span>{e(kick(g))}</span><span>{e(place)}</span></div></div>')
-                if pk.started(g, now):
-                    st.html(f'<div class="gs"><div class="gc-teams">{e(nick(A))} @ {e(nick(H))}</div><p class="bg-rev">'
-                            f'{result_line(g, cur, double == gid)}</p><p class="bg-rev">{others(gid)}</p></div>')
-                    continue
-                if c.get("mkt") is None:
-                    st.html(f'<div class="gs"><div class="gc-teams">{e(nick(A))} @ {e(nick(H))}</div><p class="bg-rev">No line for '
-                            "this game yet, so it has no points. It opens as soon as there is one.</p></div>")
-                    if cur:
-                        st.caption(f"Your pick: **{nick(cur['team'])}** for {pts(cur['points'])}")
-                    continue
-                for bc, team, p in zip(st.columns(2), (A, H), (1 - c["mkt"], c["mkt"])):
-                    on = bool(cur) and cur["team"] == team
-                    worth = (cur["points"] if on else pk.points_for(p)) * (2 if on and double == gid else 1)
-                    bc.button(f"{'✔ ' if on else ''}**{nick(team)}**  \n{pts(worth)}", key=f"pk_{gid}_t{team}{'_on' if on else ''}",
-                              width="stretch", on_click=do, args=(pk.pick, cfg, me_id, g, None if on else team, c),
-                              help="Tap again to take your pick back" if on else f"{100 * p:.0f}% according to the market")
-                if cur:
-                    r1, r2 = st.columns([3, 2], vertical_alignment="center")
-                    r1.html(f'<div class="gs"><p class="bg-rev">{others(gid)}</p></div>')
-                    r2.button("💥 Doubled" if double == gid else "💥 Double it", key=f"dbl_{gid}", width="stretch",
-                              type="primary" if double == gid else "tertiary", on_click=do,
-                              args=(pk.set_double, cfg, me_id, g, games), help="One pick a week counts twice")
-                else:
-                    ready = pk.bot_pick(pk.GRIDSIM, doc["bots"].get(gid))
-                    st.html(f'<div class="gs"><p class="bg-rev muted">🤖 {"GridSim has picked. Make yours to see it." if ready else "GridSim is still thinking about this one."}</p></div>')
+    by_time = lambda g: (str(g.get("gameday")), str(g.get("gametime")), g["game_id"])  # noqa: E731
+    drawn = {g["game_id"]: pk.stage(g, rows.get(g["game_id"]), now) for g in games}
+    waiting = wanted(now) or any(ko and now < ko < now + dt.timedelta(hours=12) for ko in map(kickoff_utc, open_games))      # (left open until kickoff)
+
+    @st.fragment(run_every=(15 if on_now else 60) if waiting else None)
+    def live_board() -> None:
+        """The games that are on. Only this part refreshes; a game that starts or ends redraws the page once."""
+        t = dt.datetime.now(dt.timezone.utc)
+        fresh_rows = feed(t)
+        if {g["game_id"]: pk.stage(g, fresh_rows.get(g["game_id"]), t) for g in games} != drawn and (fresh_rows or not rows):
+            st.rerun()
+        if not on_now:
+            return
+        st.markdown(f"##### 🔴 On now: {len(on_now)} game{'' if len(on_now) == 1 else 's'}")
+        if any((fresh_rows.get(g["game_id"]) or {}).get("state") == "in" and g["game_id"] in doc["picks"] for g in on_now):
+            if_now = {p["id"]: p["points"] for p in pk.score(doc, pk.with_finals(_season_games(season), fresh_rows, now_too=True), season)["players"]}
+            gain = " · ".join(f"{p.get('icon', '')} {p['name']} +{if_now[p['id']] - p['points']}" for p in tab["players"])
+            st.caption(f"If they all ended right now: {gain}")
+        grid(sorted(on_now, key=by_time), lambda g: started_card(g, fresh_rows.get(g["game_id"])))
+
+    live_board()
+
+    def open_card(g: dict) -> None:
+        gid, H, A = g["game_id"], g["home_team"], g["away_team"]
+        cur, c = mine.get(gid), ch.get(gid) or {}
+        place = "neutral site" if g.get("location") == "Neutral" else f"at {common.TEAM_LOOK.get(H, (H, H))[1]}"
+        st.html(f'<div class="gs"><div class="bg-g"><span>{e(kick(g))}</span><span>{e(place)}</span></div></div>')
+        if c.get("mkt") is None:
+            st.html(f'<div class="gs"><div class="gc-teams">{e(nick(A))} @ {e(nick(H))}</div><p class="bg-rev">No line for '
+                    "this game yet, so it has no points. It opens as soon as there is one.</p></div>")
+            if cur:
+                st.caption(f"Your pick: **{nick(cur['team'])}** for {pts(cur['points'])}")
+            return
+        for bc, team, p in zip(st.columns(2), (A, H), (1 - c["mkt"], c["mkt"])):
+            on = bool(cur) and cur["team"] == team
+            worth = (cur["points"] if on else pk.points_for(p)) * (2 if on and double == gid else 1)
+            bc.button(f"{'✔ ' if on else ''}**{nick(team)}**  \n{pts(worth)}", key=f"pk_{gid}_t{team}{'_on' if on else ''}",
+                      width="stretch", on_click=do, args=(pk.pick, cfg, me_id, g, None if on else team, c),
+                      help="Tap again to take your pick back" if on else f"{100 * p:.0f}% according to the market")
+        if cur:
+            r1, r2 = st.columns([3, 2], vertical_alignment="center")
+            r1.html(f'<div class="gs"><p class="bg-rev">{others(gid)}</p></div>')
+            r2.button("💥 Doubled" if double == gid else "💥 Double it", key=f"dbl_{gid}", width="stretch",
+                      type="primary" if double == gid else "tertiary", on_click=do,
+                      args=(pk.set_double, cfg, me_id, g, games), help="One pick a week counts twice")
+        else:
+            ready = pk.bot_pick(pk.GRIDSIM, doc["bots"].get(gid))
+            st.html(f'<div class="gs"><p class="bg-rev muted">🤖 {"GridSim has picked. Make yours to see it." if ready else "GridSim is still thinking about this one."}</p></div>')
+
+    over = [g for g in games if drawn[g["game_id"]] == "post"]
+    if open_games and (on_now or over):
+        st.markdown("##### Still to come")
+    grid(sorted(open_games, key=by_time), open_card)
+    if over:
+        st.markdown("##### Finished")
+        grid(sorted(over, key=by_time, reverse=True), lambda g: started_card(g, rows.get(g["game_id"])))
 
 # ---- the season ---------------------------------------------------------------------------------------------------
 with t_table:

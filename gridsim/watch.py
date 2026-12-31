@@ -44,7 +44,7 @@ TEAMS = {ab: {"abbr": ab, "name": full.rsplit(" ", 1)[1], "city": full.rsplit(" 
 ALIAS = {"BLT": "BAL", "ARZ": "ARI", "CLV": "CLE", "HST": "HOU", "LAR": "LA", "STL": "LA", "SL": "LA", "WSH": "WAS",
          "JAC": "JAX", "OAK": "LV", "SD": "LAC"}
 PLAY_KEYS = ("id", "q", "clock", "off", "kind", "x0", "x1", "xc", "side", "down", "togo", "good", "td", "safety",
-             "turnover", "xp", "who", "text", "hs", "as", "wp")
+             "turnover", "xp", "who", "text", "hs", "as", "wp", "to")
 SCRIMMAGE = ("run", "pass", "incomplete", "sack", "interception", "fumble", "punt", "field_goal", "kneel", "spike", "penalty")
 DIR = {"h": 1, "a": -1}
 OTHER = {"h": "a", "a": "h"}
@@ -349,9 +349,43 @@ def _link(plays: list[dict]) -> list[dict]:
 def _blank(**kw) -> dict:
     p = {"id": "", "q": 1, "clock": "", "off": None, "kind": "note", "x0": None, "x1": None, "xc": None, "side": 0,
          "down": None, "togo": None, "good": None, "td": None, "safety": False, "turnover": False, "xp": None, "who": None,
-         "text": "", "hs": 0, "as": 0, "wp": None}
+         "text": "", "hs": 0, "as": 0, "wp": None, "to": None}
     p.update(kw)
     return p
+
+
+_RE_TO = re.compile(r"Timeout #(\d) by ([A-Z]{2,3})\b")
+_RE_CHAL = re.compile(r"([A-Z][\w. ]*?) challenged [^()]*?\(Timeout #(\d)[^)]*\)")
+
+
+class _Timeouts:
+    """Timeouts left, [home, away], read from the plain sentences in the order they happened. The gamebook numbers them
+    ("Timeout #2 by KC", and "(Timeout #1.)" after a challenge that was lost), so one that is missing does no harm."""
+
+    def __init__(self, home: str, away: str, playoff: bool = False):
+        self.sides, self.playoff, self.part, self.left = (home, away), playoff, 0, [3, 3]
+
+    def _full(self, q: int) -> int:
+        return 3 if q <= 4 or self.playoff else 2
+
+    def after(self, q: int, text: str, taken_by: str | None = None) -> list[int]:
+        """What is left once this has happened. taken_by: a team that called one without a number (simulated games)."""
+        part = 1 if q <= 2 else 2 if q <= 4 else 3 + (q - 5) // 2       # a half; in the playoffs two overtimes make one
+        if part != self.part:
+            self.part, self.left = part, [self._full(q)] * 2
+        for team, n in ([(_ab(m[2]), m[1]) for m in _RE_TO.finditer(text)]
+                        + [(self._called(m[1]), m[2]) for m in _RE_CHAL.finditer(text)]):
+            if team in self.sides:
+                i = self.sides.index(team)
+                self.left[i] = max(0, min(self.left[i], self._full(q) - int(n)))
+        if taken_by in self.sides:
+            self.left[self.sides.index(taken_by)] = max(0, self.left[self.sides.index(taken_by)] - 1)
+        return list(self.left)
+
+    def _called(self, words: str) -> str | None:
+        """The team of "New Orleans" or "New York Giants" (the last words before "challenged")."""
+        hit = [t for t in self.sides if words.endswith((f"{_team(t)['city']} {_team(t)['name']}", _team(t)["city"]))]
+        return hit[0] if len(hit) == 1 else next((t for t in hit if words.endswith(_team(t)["name"])), None)
 
 
 def _period_text(q: int) -> str:
@@ -425,10 +459,12 @@ def _tape_from_frame(df: pl.DataFrame, season: int) -> dict:
     home, away = rows[0]["home_team"], rows[0]["away_team"]
     plays: list[dict] = []
     td_at = None                                           # index of the last touchdown whose try has not come yet
+    left = _Timeouts(home, away, rows[0].get("season_type") == "POST")
     for i, r in enumerate(rows):
         g = r.get
         if g("play_type_nfl") == "GAME_START" or not g("desc"):
             continue
+        to = left.after(int(g("qtr") or 1), g("desc"))
         hs, as_ = int(g("total_home_score") or 0), int(g("total_away_score") or 0)
         p = _blank(id=str(int(r["play_id"])), q=int(g("qtr") or 1), clock=re.sub(r"^0(?=\d:)", "", g("time") or ""), hs=hs, **{"as": as_})
         try:
@@ -474,6 +510,7 @@ def _tape_from_frame(df: pl.DataFrame, season: int) -> dict:
         except Exception:                                  # one odd row must not cost the whole game
             p = _blank(id=p["id"], q=p["q"], clock=p["clock"], hs=hs, text=str(g("desc")), **{"as": as_})
         # the chance going into the next play is the chance after this one
+        p["to"] = to
         p["wp"] = next((round(float(n["home_wp"]), 4) for n in rows[i + 1:i + 6] if n.get("home_wp") is not None), None)
         plays.append(p)
     _finish_wp(plays, True)
@@ -609,6 +646,10 @@ def _sides(comp: dict) -> dict:
     return {"h" if c.get("homeAway") == "home" else "a": c for c in comp.get("competitors") or []}
 
 
+def _left(v) -> int | None:
+    return int(v) if isinstance(v, (int, float)) and 0 <= v <= 3 else None
+
+
 def _parse_board(js: dict) -> tuple[list[dict], bool]:
     out = []
     for ev in js["events"]:
@@ -624,7 +665,8 @@ def _parse_board(js: dict) -> tuple[list[dict], bool]:
                         "home_score": _score(s["h"].get("score")), "away_score": _score(s["a"].get("score")),
                         "kickoff_utc": ev.get("date") or comp.get("date"),
                         "down_distance": _RE_ALIAS.sub(lambda m: ALIAS[m[1]], dd) if dd else None,
-                        "possession": ids.get(str(sit.get("possession")))})
+                        "possession": ids.get(str(sit.get("possession"))),
+                        "timeouts": [_left(sit.get(k)) for k in ("homeTimeouts", "awayTimeouts")]})
         except (KeyError, IndexError, TypeError):
             continue                                       # an event without two teams (to be decided)
     return out, any(g["state"] == "in" for g in out)
@@ -632,7 +674,7 @@ def _parse_board(js: dict) -> tuple[list[dict], bool]:
 
 def scoreboard(now: float | None = None) -> list[dict]:
     """This week's games: [{espn_id, home, away, state: pre|in|post, detail, home_score, away_score, kickoff_utc,
-    down_distance, possession}]. now: a clock reading in seconds instead of time.monotonic() (tests)."""
+    down_distance, possession, timeouts: [home, away] left or None}]. now: a clock reading in seconds instead of time.monotonic() (tests)."""
     return _ask(f"{ESPN}/scoreboard", _parse_board, now)
 
 
@@ -682,8 +724,13 @@ def _parse_summary(js: dict) -> tuple[dict, bool]:
     plays: list[dict] = []
     order = sorted(raw.items(), key=seq)
     _mend_scores([r for _, r in order])
+    left = _Timeouts(ab["h"], ab["a"], (head.get("season") or {}).get("type") == 3)
     for pid, r in order:
         prev = plays[-1] if plays else None
+        try:
+            to = left.after(int((r.get("period") or {}).get("number") or (prev["q"] if prev else 1)), str(r.get("text") or ""))
+        except (TypeError, ValueError):
+            to = list(left.left)
         try:
             p = _espn_play(pid, r, ids, ab, plays)
         except Exception:                                  # one malformed play is a line of text, nothing more
@@ -691,7 +738,7 @@ def _parse_summary(js: dict) -> tuple[dict, bool]:
             p = _blank(id=pid, q=prev["q"] if prev else 1, clock=prev["clock"] if prev else "", hs=prev["hs"] if prev else 0,
                        text=text if isinstance(text, str) else "", **{"as": prev["as"] if prev else 0})
         if p is not None:
-            p["wp"] = wps.get(pid)
+            p["wp"], p["to"] = wps.get(pid), to
             plays.append(p)
         elif plays and pid in wps:
             plays[-1]["wp"] = wps[pid]
@@ -1171,6 +1218,9 @@ def record_game(model, home: str, away: str, seed: int, pregame: float = 0.55, *
     """Play one game and write it down: (plays, the finished TapeSim with .score and .stats)."""
     g = TapeSim(model, home, away, seed=seed, pregame=pregame, **kw)
     g.play_game()
+    left = _Timeouts(home, away, bool(g.playoff))
+    for p in g.tape:
+        p["to"] = left.after(p["q"], "", p["who"] if p["kind"] == "timeout" else None)
     return g.tape, g
 
 

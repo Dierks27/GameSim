@@ -383,7 +383,7 @@ const Plays = (() => {
       out.push({ play: p, i, hs: p.hs - (h ? add : 0), as: p.as - (h ? 0 : add) });
       const two = p.xp.startsWith("two"), y = two ? 98 : 85, at = v => h ? v : 100 - v, ok = add > 0;
       out.push({ i, hs: p.hs, as: p.as, try: true, play: { id: p.id + "x", q: p.q, clock: p.clock, off: p.td, kind: two ? "pass" : "field_goal", x0: at(y), x1: at(two ? (ok ? 100 : 98) : y),
-        xc: two ? at(ok ? 102 : 101) : null, side: two ? 1 : 0, down: null, togo: null, good: ok, td: two && ok ? p.td : null, safety: false, turnover: false, xp: null, who: null, wp: p.wp, hs: p.hs, as: p.as,
+        xc: two ? at(ok ? 102 : 101) : null, side: two ? 1 : 0, down: null, togo: null, good: ok, td: two && ok ? p.td : null, safety: false, turnover: false, xp: null, who: null, wp: p.wp, to: p.to, hs: p.hs, as: p.as,
         text: two ? (ok ? "Two-point try is good" : "Two-point try fails") : (ok ? "Extra point is good" : "Extra point is no good") } });
       if (two && !ok) out[out.length - 1].play.kind = "incomplete";
     });

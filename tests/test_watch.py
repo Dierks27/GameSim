@@ -299,7 +299,12 @@ def board(state="in", clock="4:12", name="STATUS_IN_PROGRESS"):
 def test_scoreboard(monkeypatch):
     monkeypatch.setattr(W, "_http_get", lambda url, timeout: json.dumps(board()).encode())
     assert W.scoreboard(now=0) == [{"espn_id": "401", "home": "WAS", "away": "LA", "state": "in", "detail": "Q3 4:12", "home_score": 10,
-                                    "away_score": 7, "kickoff_utc": "2026-12-24T18:00Z", "down_distance": "2nd & 7 at WAS 35", "possession": "LA"}]
+                                    "away_score": 7, "kickoff_utc": "2026-12-24T18:00Z", "down_distance": "2nd & 7 at WAS 35", "possession": "LA",
+                                    "timeouts": [None, None]}]
+    js = board()
+    js["events"][0]["competitions"][0]["situation"].update(homeTimeouts=2, awayTimeouts=0)
+    monkeypatch.setattr(W, "_http_get", lambda url, timeout: json.dumps(js).encode())
+    assert W.scoreboard(now=100)[0]["timeouts"] == [2, 0]
     assert W._detail({"period": 2, "displayClock": "0:00", "type": {"name": "STATUS_HALFTIME", "state": "in"}}) == "Halftime"
     assert W._detail({"period": 1, "displayClock": "0:00", "type": {"name": "STATUS_END_PERIOD", "state": "in"}}) == "End Q1"
     assert W._detail({"period": 5, "displayClock": "6:20", "type": {"state": "in"}}) == "OT 6:20"
@@ -446,3 +451,36 @@ def test_the_sky_follows_the_kickoff():
     import datetime as dt
     at = lambda h, m=0: dt.datetime(2026, 12, 27, h, m, tzinfo=dt.timezone.utc)  # noqa: E731
     assert [W.sky(at(18)), W.sky(at(21, 25)), W.sky(at(1, 15)), W.sky(at(14, 30)), W.sky(None)] == ["Day", "Sunset", "Night", "Day", "Night"]
+
+
+def test_timeouts_are_counted_from_the_gamebook():
+    t = W._Timeouts("KC", "NYG")
+    assert t.after(1, "P.Mahomes pass short left.") == [3, 3]
+    assert t.after(2, "Timeout #1 by KC at 00:55.") == [2, 3] and t.after(2, "Timeout #1 by KC at 00:55.") == [2, 3]     # (told twice, taken once)
+    assert t.after(2, "D.Jones pass. New York Giants challenged the pass completion ruling, and the play was Upheld. The ruling on the "
+                      "field stands. (Timeout #1.)") == [2, 2]
+    assert t.after(2, "Kansas City challenged the fumble ruling, and the play was REVERSED. A.Gray to KC 40.") == [2, 2]      # a challenge that was won is free
+    assert t.after(2, "Timeout #3 by NYG at 00:12.") == [2, 0]                                                                 # one was missed: the number counts
+    assert t.after(3, "Kickoff.") == [3, 3] and t.after(4, "Timeout #4 by NYG at 00:03.") == [3, 0]
+    assert t.after(5, "Kickoff.") == [2, 2] and t.after(5, "Timeout #2 by KC at 01:00.") == [0, 2]
+    p = W._Timeouts("KC", "BUF", playoff=True)
+    assert p.after(5, "") == [3, 3] and p.after(5, "Timeout #1 by BUF at 1:00.") == [3, 2] and p.after(6, "") == [3, 2] and p.after(7, "") == [3, 3]
+    ny = W._Timeouts("NYJ", "NYG")
+    assert ny.after(1, "New York Jets challenged the spot, and the play was Upheld. (Timeout #1 at 03:24.)") == [2, 3]
+
+
+def test_every_play_of_a_tape_says_how_many_timeouts_are_left(summary, model_2025):
+    live, _ = W._parse_summary(summary)
+    sim, _ = W.record_game(model_2025, "KC", "BUF", 11)
+    for plays, home in ((live["plays"], live["home"]["abbr"]), (sim, "KC")):
+        assert all(len(p["to"]) == 2 and all(0 <= n <= 3 for n in p["to"]) for p in plays)
+        for a, b in zip(plays, plays[1:]):
+            half = lambda q: 1 if q <= 2 else 2 if q <= 4 else 3  # noqa: E731
+            if half(a["q"]) == half(b["q"]):
+                assert b["to"][0] <= a["to"][0] and b["to"][1] <= a["to"][1]
+            elif b["q"] == 3:
+                assert b["to"] == [3, 3]
+            if b["kind"] == "timeout" and b["who"] and half(a["q"]) == half(b["q"]):
+                i = 0 if b["who"] == home else 1
+                assert b["to"][i] == max(0, a["to"][i] - 1) or b["to"][i] < a["to"][i]
+    assert any(p["kind"] == "timeout" and p["who"] for p in live["plays"])

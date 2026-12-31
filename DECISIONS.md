@@ -1149,3 +1149,11 @@ The user wants them cleaner, "not video game quality". Bodies are smooth tubes (
 and every position has a build (`BUILD`); linemen therefore get more room (`ROOM`). A man keeps his name and number until he walks to
 his next place, through timeouts, and from play to play for the same position. A quarterback who runs carries the ball himself.
 Visitors whose color is too pale for white jerseys get their other color for the numbers.
+
+## Live scoreboard and timeouts (2026-12-31)
+
+- **Beat GridSim shows the live scores** (`pickem.live_rows`, matched by teams and kickoff). Finals from the live feed are laid over
+  the schedule for the points (`with_finals`); a score the schedule has is never touched, and nothing about it is stored.
+- **Timeouts** are counted from the gamebook sentences, the same way for live games and replays (`watch._Timeouts`): it numbers them,
+  also the one a lost challenge costs. Against nflverse's own columns: 0.02% of the plays of 2026 differ, 0.1-0.4% in 2022-2025
+  (nflverse gives two per team in playoff overtime; the rule is three per half).
