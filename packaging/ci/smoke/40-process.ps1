@@ -160,7 +160,9 @@ Invoke-Test -Id '11' -Name 'The fallback windows: Edge app window (GRIDSIM_WINDO
             $clock = [System.Diagnostics.Stopwatch]::StartNew()
             while ($null -eq $lock -and $clock.Elapsed.TotalSeconds -lt 120 -and -not $launcher.HasExited) {
                 # (the WebView2 window keeps a lockfile of its own under ...\webview\EBWebView; that one does not count)
-                $lock = @(Get-ChildItem -LiteralPath $ctx.State -Recurse -Depth 2 -Filter 'lockfile' -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notlike '*webview*' }) | Select-Object -First 1
+                # (the browser still creates and deletes files there: one that vanishes during the search throws; look again)
+                try { $lock = @(Get-ChildItem -LiteralPath $ctx.State -Recurse -Depth 2 -Filter 'lockfile' -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notlike '*webview*' }) | Select-Object -First 1 }
+                catch { $lock = $null }
                 if ($null -eq $lock) { Start-Sleep -Milliseconds 500 }
             }
             if ($lock) {
